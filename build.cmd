@@ -65,7 +65,7 @@ set "progFiles=%ProgramFiles%"
 
 rem ---- SETTINGS: the part an app edits -------------------------------
 rem The oldest kit with everything this build uses.
-set "kitNeeded=1.89.0"
+set "kitNeeded=1.92.0"
 rem The number to start from when version.txt is missing. A newer release
 rem tag, if the repository has one, wins. It is also a floor: a version.txt
 rem holding less is raised to it.
@@ -81,7 +81,7 @@ rem Say; Mdi needs KeyMap. Each is compiled from C:\HomerDev\exec\CSharp.
 rem 2htm's dialog is built with Lbc (since 1.19.1), which needs Elevate,
 rem Inix, Log, Say and Util; Elevate needs Web, Log needs Paths and Say.
 rem The kit's one conversion technique (20 October 2026): Conversion, its page form and Table.
-set "homerModules=Conversion ConversionMedia ConversionPage ConversionPdf Elevate Inix Lbc Log Media Paths PdfReader Say Table Util Voice Web"
+set "homerModules=Conversion ConversionMedia ConversionPage ConversionPdf Elevate Inix Lbc Log Media Paths PdfReader Quality Say Table Util Voice Web"
 rem The app's own sources beside 2htm.cs, if any, space separated.
 set "appSources="
 rem Files embedded in the program as resources, space separated: a sound, a
@@ -147,9 +147,16 @@ if exist "2htm-main\2htm.cs" (
 )
 
 rem ---- the Homer Development Kit -------------------------------------
+rem THE NEWEST KIT FOUND IS USED (24 October 2026). The HomerDev variable, C:\HomerDev and the
+rem folders above this one are each considered, and the highest version wins. The variable was
+rem never honoured before 1.89.1, since set "homerDev=" also emptied it (names in cmd ignore
+rem case); once honoured, it named an installed kit in Program Files at 1.77.6, older than
+rem C:\HomerDev, and the build stopped. The log names every kit considered.
+set "sKitFromEnv=%HomerDev%"
 set "homerDev="
-if defined HomerDev if exist "%HomerDev%\exec\CSharp\Lbc.cs" set "homerDev=%HomerDev%"
-if not defined homerDev if exist "C:\HomerDev\exec\CSharp\Lbc.cs" set "homerDev=C:\HomerDev"
+set "sKitVersion="
+call :considerKit "%sKitFromEnv%"
+call :considerKit "C:\HomerDev"
 if not defined homerDev if exist "%CD%\exec\CSharp\Lbc.cs" set "homerDev=%CD%"
 if not defined homerDev (
   echo %app% needs the Homer Development Kit and cannot find it.
@@ -756,4 +763,20 @@ if not defined new (
   goto :eof
 )
 set "ver=!new!"
+goto :eof
+
+:considerKit
+rem One kit candidate: used when it is a kit (HomerDev.cs at its top, exec\CSharp\Lbc.cs
+rem inside) and newer than the kit chosen so far.
+set "sTry=%~1"
+if not defined sTry goto :eof
+if "!sTry:~-1!"=="\" set "sTry=!sTry:~0,-1!"
+if not exist "!sTry!\HomerDev.cs" goto :eof
+if not exist "!sTry!\exec\CSharp\Lbc.cs" goto :eof
+set "sTryVersion=0.0.0"
+if exist "!sTry!\version.txt" for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "(Get-Content -Raw -LiteralPath '!sTry!\version.txt').Trim([char]0xFEFF, ' ', [char]13, [char]10)"`) do set "sTryVersion=%%v"
+>> "%log%" echo Kit candidate: !sTry! version !sTryVersion!
+if not defined homerDev (set "homerDev=!sTry!" & set "sKitVersion=!sTryVersion!" & goto :eof)
+powershell -NoProfile -Command "try { if ([version]'!sTryVersion!' -gt [version]'!sKitVersion!') { exit 0 } else { exit 1 } } catch { exit 1 }"
+if not errorlevel 1 (set "homerDev=!sTry!" & set "sKitVersion=!sTryVersion!")
 goto :eof
