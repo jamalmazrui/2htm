@@ -5,6 +5,10 @@ author: "Jamal Mazrui"
 
 # 2htm History
 
+## 30 October 2026 -- more fixes from an audit by another AI
+
+- **A cancelled run is not reported as a success.** Files Cancel left unconverted were in no count, so the run could end with the success exit. It now ends with the partial exit, as a failure does.
+
 ## 24 October 2026
 
 - **The build uses the newest Homer kit it finds,** logging each one: your HomerDev variable, C:\HomerDev and the folders above. The variable named an older installed kit, which stopped BatCon's build.

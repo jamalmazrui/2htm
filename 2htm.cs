@@ -643,7 +643,11 @@ namespace twoHtm
 
                     logger.info("Done. " + iConverted + " converted, " +
                         iSkippedExisting + " skipped, " + iFailed + " failed.");
-                    iExitCode = (iFailed == 0 && iInputErrors == 0) ? iExitOk : iExitPartial;
+                    // A CANCELLED RUN IS NOT A SUCCESS (30 October 2026, from an audit by another AI): the
+                    // files Cancel left unconverted were in no count, so a run stopped part way could end
+                    // with the success exit. It now ends with the partial exit, as a failure does.
+                    if (guiProgress.cancelled) logger.info("The run was cancelled before every file was converted.");
+                    iExitCode = (iFailed == 0 && iInputErrors == 0 && !guiProgress.cancelled) ? iExitOk : iExitPartial;
 
                     // --view-output: open the output directory in
                     // the shell, but only if at least one file was
