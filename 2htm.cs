@@ -430,8 +430,7 @@ namespace twoHtm
             // choices back into the same globals. Cancel-path exits
             // without converting anything.
             if (bGuiMode) {
-                string sSource = string.Join(" ",
-                    lsFileArgs.ConvertAll(s => s.Contains(" ") ? "\"" + s + "\"" : s));
+                string sSource = Homer.Sources.join(lsFileArgs);
                 string sOut = sOutputDir;
                 bool bStrip = bStripImages;
                 bool bPlain = bPlainText;
@@ -517,7 +516,7 @@ namespace twoHtm
                 lsParams.Add(new KeyValuePair<string, string>("Source",
                     lsFileArgs.Count == 0
                         ? "(none)"
-                        : string.Join(" ", lsFileArgs.ConvertAll(s => s.Contains(" ") ? "\"" + s + "\"" : s))));
+                        : Homer.Sources.join(lsFileArgs)));
                 lsParams.Add(new KeyValuePair<string, string>("Output directory",
                     string.IsNullOrEmpty(sOutputDir)
                         ? Directory.GetCurrentDirectory() + " (default: working dir)"
@@ -706,76 +705,13 @@ namespace twoHtm
             return iExitCode;
         }
 
-        // Splits the GUI's "Source files" textbox contents back into
-        // individual arguments. Handles simple space separation and
-        // double-quoted paths with embedded spaces.
+        // Splits the GUI's source box, or the command line's sources, into individual sources.
         public static List<string> splitSourceField(string sField)
         {
-            // Friendlier parsing rules:
-            //   1. Trim the input.
-            //   2. Strip a single layer of surrounding double quotes.
-            //   3. Test the entire (unquoted) trimmed field as a single
-            //      spec (existing file, existing directory, or wildcard
-            //      pattern matching at least one file). If usable,
-            //      return it as one token.
-            //   4. Otherwise fall back to space-tokenization, honoring
-            //      "..." segments so the user can mix paths-with-spaces
-            //      and ones without.
-            // The user only needs to use quotes when supplying multiple
-            // specs and at least one contains a space.
-            var ls = new List<string>();
-            if (string.IsNullOrWhiteSpace(sField)) return ls;
-            string sTrimmed = sField.Trim();
-            string sUnquoted = sTrimmed;
-            if (sUnquoted.Length >= 2 && sUnquoted[0] == '"' && sUnquoted[sUnquoted.Length - 1] == '"')
-                sUnquoted = sUnquoted.Substring(1, sUnquoted.Length - 2).Trim();
-
-            if (isUsableSingleSpec(sUnquoted)) {
-                ls.Add(sUnquoted);
-                return ls;
-            }
-
-            var sb = new StringBuilder();
-            bool bInQuote = false;
-            foreach (char c in sTrimmed) {
-                if (c == '"') { bInQuote = !bInQuote; continue; }
-                if (!bInQuote && (c == ' ' || c == '\t')) {
-                    if (sb.Length > 0) { ls.Add(sb.ToString()); sb.Clear(); }
-                    continue;
-                }
-                sb.Append(c);
-            }
-            if (sb.Length > 0) ls.Add(sb.ToString());
-            return ls;
-        }
-
-        /// <summary>
-        /// Return true if sSpec, taken whole, is a usable file
-        /// specification (existing file, existing directory, or
-        /// wildcard pattern that matches at least one file). Used by
-        /// splitSourceField to recognize a single path with embedded
-        /// spaces vs multiple space-separated paths.
-        /// </summary>
-        private static bool isUsableSingleSpec(string sSpec)
-        {
-            if (string.IsNullOrEmpty(sSpec)) return false;
-            try {
-                if (System.IO.File.Exists(sSpec)) return true;
-                if (System.IO.Directory.Exists(sSpec)) return true;
-                if (sSpec.IndexOfAny(new[] { '*', '?' }) >= 0) {
-                    string sDir = System.IO.Path.GetDirectoryName(sSpec);
-                    if (string.IsNullOrEmpty(sDir))
-                        sDir = System.IO.Directory.GetCurrentDirectory();
-                    string sPattern = System.IO.Path.GetFileName(sSpec);
-                    if (System.IO.Directory.Exists(sDir) && !string.IsNullOrEmpty(sPattern)) {
-                        try {
-                            string[] aMatched = System.IO.Directory.GetFiles(sDir, sPattern);
-                            if (aMatched != null && aMatched.Length > 0) return true;
-                        } catch { }
-                    }
-                }
-            } catch { }
-            return false;
+            // THE KIT'S RULES (kit 1.422.0, 8 December 2026): sources separated by new lines or semicolons, typed verbatim
+            // with no quotes needed, an older space-separated box still read, each @list replaced by its lines. Homer's
+            // Sources class in Paths.cs holds them for every launch app.
+            return Homer.Sources.items(sField);
         }
 
         // showFinalMessage: an early error, as the Results box every
@@ -834,7 +770,7 @@ namespace twoHtm
             Console.WriteLine();
             Console.WriteLine("Switches, written /switch, -switch or --switch, in any case. Each long");
             Console.WriteLine("switch is a label in the dialog, and each letter is that control's Alt letter:");
-            Console.WriteLine("  -h, /help, /?                 Show this help and exit.");
+            Console.WriteLine("  -h, /help, /?                 " + LaunchDialog.helpSwitch);
             Console.WriteLine("  /version                      Show the version number and exit.");
             Console.WriteLine("  -p, /plain-text               Produce .txt instead of .htm: readable");
             Console.WriteLine("                                plain text, no HTML markup.");
@@ -843,14 +779,12 @@ namespace twoHtm
             Console.WriteLine("                                image-heavy documents. -s also works.");
             Console.WriteLine("  -o, /output-directory <dir>   Write the results to <dir>, made if it does");
             Console.WriteLine("                                not exist. Without it, the current folder.");
-            Console.WriteLine("  -f, /force-replacements       Overwrite a result that already exists.");
-            Console.WriteLine("                                Without it, that source is skipped.");
-            Console.WriteLine("  -u, /use-configuration        Start from the settings the dialog saved in");
-            Console.WriteLine("                                %LOCALAPPDATA%\\2htm\\configs\\2htm.inix; any");
-            Console.WriteLine("                                other switch given wins over a saved value.");
-            Console.WriteLine("  -v, /view-output-directory    Open the output directory when done, if at");
-            Console.WriteLine("                                least one file was converted.");
-            Console.WriteLine("  -d, /default-settings         Forget the saved settings and exit.");
+            Console.WriteLine("  -f, /force-replacements       " + LaunchDialog.forceSwitch);
+            Console.WriteLine("  -u, /use-configuration        " + LaunchDialog.useConfigSwitch);
+            Console.WriteLine("                                They are kept in %LOCALAPPDATA%\\2htm\\configs\\2htm.inix;");
+            Console.WriteLine("                                any other switch given wins over a saved value.");
+            Console.WriteLine("  -v, /view-output-directory    " + LaunchDialog.viewOutputSwitch);
+            Console.WriteLine("  -d, /default-settings         " + LaunchDialog.defaultSettingsSwitch);
             Console.WriteLine("  -g, /gui-mode                 Show the dialog, starting from the other");
             Console.WriteLine("                                switches given. Starting 2htm with nothing");
             Console.WriteLine("                                from File Explorer shows it too.");
@@ -1314,8 +1248,8 @@ namespace twoHtm
                     oLaunch.sourcePick = "folder";
                     System.Windows.Forms.TextBox tbSource = oLaunch.addSourceBand(sStartSource,
                         "One or more files, folders or wildcard patterns such as *.docx, " +
-                        "separated by spaces. A folder means every supported file in it.",
-                        "Choose a folder of files to convert. It opens where Source paths points, else in Documents.");
+                        "separated by semicolons or new lines, typed as they are, no quotes needed. A folder means every supported file in it.",
+                        "");
 
                     // 2htm's own choices: what the conversion makes.
                     oLaunch.dialog.addBand();
@@ -1328,7 +1262,7 @@ namespace twoHtm
                     System.Windows.Forms.TextBox tbOut = oLaunch.addOutputBand(
                         !string.IsNullOrWhiteSpace(sOutputDir) ? sOutputDir : deriveOutputDirFromSource(sStartSource),
                         "Where each converted file is written. Blank means beside the source.",
-                        "Choose the folder the converted files go to.");
+                        "");
 
                     // The output follows the source only while it still mirrors it; a
                     // folder the user chose stays.
@@ -1340,9 +1274,12 @@ namespace twoHtm
                         if (bOutputMirrorsSource) tbOut.Text = sMirror;
                     };
 
+                    // ONE NAME, ONE SENTENCE (8 December 2026, the kit's launch-words check): Browse local source,
+                    // Choose output directory, Use configuration and View output directory take the kit's sentences,
+                    // passed as "", and the usage names the kit's words for -f, -u, -v, -d and -h.
                     oLaunch.addOperationBands(bForce, "",
-                        bUseCfg, "Load these settings next time, and save them when you press OK, in configs\\" + program.sConfigFileName + ".",
-                        bView, "Open the output directory in File Explorer when the run is done.");
+                        bUseCfg, "",
+                        bView, "");
 
                     sButton = oLaunch.run();
 

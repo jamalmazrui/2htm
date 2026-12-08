@@ -37,7 +37,7 @@ Note=Confirm the wording with a live run: buildTutorials -live.
 
 [step]
 
-Say=I tick View output directory, so the folder opens when the page is ready.
+Say=I mark View output directory, so the folder opens when the page is ready.
 Key=Alt+V
 Hear=View output directory check box, checked
 Note=Confirm the wording with a live run: buildTutorials -live.

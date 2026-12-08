@@ -5,6 +5,21 @@ author: "Jamal Mazrui"
 
 # 2htm History
 
+## 8 December 2026, afternoon -- The kit's words, and the installer's order
+
+- **The launch dialog's standard controls say the kit's sentences.** Browse local source, Choose output directory, Use configuration and View output directory now have the same tips as in every Homer launch app, and /help gives the kit's words for -f, -u, -v, -d and -h.
+- **Setup checks the screen readers before the last page appears,** while its progress bar still shows, as every Homer installer does.
+- **Mark, not tick.** The tutorials and the installer's notes say a box is marked, as Homer does everywhere.
+
+## 8 December 2026, late morning -- Sources typed as they are
+
+- **Source paths reads the same way in every Homer launch app.** Separate several sources with semicolons, or put one to a line, and type each as it is: a path with spaces needs no quotes, though quotes still work. A list separated by spaces, as older versions saved it, still works when every word is a source. A folder means its files, @ and a file names a list of sources, one to a line, and Browse local source writes its picks separated by semicolons.
+
+## 8 December 2026 -- Every default with one switch, and the version said at launch
+
+- **Setup takes /defaults.** Run 2htm_setup.exe /defaults and it does what pressing Enter on every screen would: it installs, runs each finish-page box that is ticked by default, launches 2htm and logs the Results box. Add /verysilent to see no screens at all, or /nolaunch to install without starting 2htm.
+- **2htm says whether it is the latest version.** A few seconds after it opens, it says "F11 to elevate" when a newer release is on the web, and "Latest version" when it is the newest. Offline, it says nothing. The build now needs HomerDev 1.420.0, which has both.
+
 ## 30 October 2026 -- more fixes from an audit by another AI
 
 - **A cancelled run is not reported as a success.** Files Cancel left unconverted were in no count, so the run could end with the success exit. It now ends with the partial exit, as a failure does.

@@ -479,10 +479,48 @@ if (-not $bSapi -and -not $bLive) {
   $bKokoro = ($sSherpa -ne "") -and ($sKokoroModel -ne "")
   note ("kokoro: " + $bKokoro + ", engine " + $sSherpa + ", model folder " + $sKokoroDir)
   if (-not $bKokoro -and $bFetch) { say "Kokoro is not available, so piper speaks these." }
+  # PHONON, THROUGH PTTS: THE READER'S VOICE SINCE 22 NOVEMBER 2026. Jamal found piper's john "too grumpy" and
+  # chose, by ear from scripts\auditionVoices, reader 16: Phonon 31m's Russell. Phonon 31m and its runtime, ptts
+  # (gradium-ai/xn-ptts), are under Apache 2.0 terms, so audio made with them can be published beside MIT code; the
+  # non-commercial 40m models are never fetched. ptts.exe is fetched once into the voices folder, as auditionVoices
+  # fetches it, and its 31m model downloads on first use. If it cannot be had, piper's john reads as before.
+  # The reader's defaults are set again below with the other voice settings; they are needed here first, to decide
+  # whether to fetch. A walk's [global] ReaderEngine=piper is read later, per walk, so the engine is fetched anyway.
+  if ($null -eq $sReaderEngine) { $sReaderEngine = "phonon" }
+  if ($null -eq $sPhononReader) { $sPhononReader = "Russell" }
+  $sPtts = ""
+  $oFound = Get-ChildItem -LiteralPath $sTools -Filter "ptts.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($oFound) { $sPtts = $oFound.FullName }
+  if ($sPtts -eq "" -and $bFetch -and $sReaderEngine -eq "phonon") {
+    say "Fetching the Phonon engine for the reader's voice. This happens once."
+    try {
+      $lsPttsReleases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/gradium-ai/xn-ptts/releases" -Headers @{ "User-Agent" = "HomerDev-buildTutorials" } -UseBasicParsing)
+      $oPttsAsset = $null
+      foreach ($oPttsRelease in $lsPttsReleases) {
+        $oPttsAsset = $oPttsRelease.assets | Where-Object { $_.name -match "x86_64-pc-windows-msvc\.zip$" } | Select-Object -First 1
+        if ($oPttsAsset) { note ("ptts release " + $oPttsRelease.tag_name + ", asset " + $oPttsAsset.name); break }
+      }
+      if ($oPttsAsset) {
+        $sPttsZip = Join-Path $sTools $oPttsAsset.name
+        if (fetchTo $oPttsAsset.browser_download_url $sPttsZip) {
+          Expand-Archive -LiteralPath $sPttsZip -DestinationPath (Join-Path $sTools "ptts") -Force
+          try { Remove-Item -LiteralPath $sPttsZip -Force } catch { }
+        }
+      }
+      else { note "no Windows x64 ptts archive among the releases" }
+    }
+    catch { note ("the ptts releases could not be read: " + $_.Exception.Message) }
+    $oFound = Get-ChildItem -LiteralPath $sTools -Filter "ptts.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($oFound) { $sPtts = $oFound.FullName }
+  }
+  note ("ptts: " + $sPtts + "; reader engine " + $sReaderEngine + ", voice " + $sPhononReader)
+  if ($sReaderEngine -eq "phonon" -and $sPtts -eq "") { say "The Phonon engine is not available, so piper's john reads instead." }
+
   # ONE LINE SAYING WHICH VOICES, AND FROM WHERE. On 25 Sep 2026 a build was
   # stopped by hand because its screen said nothing for three minutes and the
   # person took the silence for a second download of the voices.
-  if ($bKokoro) { say ("Voices: Kokoro for the narrator, piper for the reader, from " + $sTools + ". Nothing is downloaded.") }
+  if ($bKokoro -and $sReaderEngine -eq "phonon" -and $sPtts -ne "") { say ("Voices: Kokoro for the narrator, Phonon " + $sPhononReader + " for the reader, from " + $sTools + ".") }
+  elseif ($bKokoro) { say ("Voices: Kokoro for the narrator, piper for the reader, from " + $sTools + ". Nothing is downloaded.") }
   elseif ($sPiper -ne "" -and $sPiperVoice -ne "") { say ("Voices: piper, from " + $sTools + ". Nothing is downloaded.") }
 
   # TWO NEURAL VOICES, ONE ENGINE.
@@ -727,7 +765,11 @@ $dReaderPitchKeyboard = 0
 # slower"; 0.56 was brisk even for a practised listener. 0.64 keeps the reader
 # faster than the narrator, which is what tells them apart, and can be set per
 # series with ReaderScale in [global].
-$dReaderScale = 0.64
+# A LITTLE SLOWER AGAIN (1 November 2026, at Jamal's request, "to make it more
+# understandable"): 0.70. Still faster than the narrator's 0.80, so the two stay
+# apart by pace as well as by voice. The Windows-voice and eSpeak fallbacks step
+# back with it, from rate 6 to 5 and from 260 to 240 words a minute.
+$dReaderScale = 0.70
 $dReaderNoise = 0.333
 # KOKORO SPEAKERS, by index in the English v0.19 voice pack: 0 af, 1 af_bella,
 # 2 af_nicole, 3 af_sarah, 4 af_sky, 5 am_adam, 6 am_michael, 7 bf_emma,
@@ -738,6 +780,14 @@ $dReaderNoise = 0.333
 $iKokoroNarrator = 3
 $iKokoroReader = 6
 $bKokoroForReader = $false
+# THE READER'S ENGINE (22 November 2026): phonon, Phonon 31m's Russell, chosen by Jamal by ear from auditionVoices
+# (reader 16). ptts has no rate setting, so the reader is sped up by PhononTempo after it speaks, 1.3 as in the
+# audition he chose from, which brings it near piper's 0.70 pace. ReaderEngine=piper in [global] goes back to john;
+# PhononReader picks another Phonon voice.
+$sReaderEngine = "phonon"
+$sPhononReader = "Russell"
+$dPhononTempo = 1.30
+if ($null -eq $sPtts) { $sPtts = "" }
 $dReaderGain = 1.0
 if ($null -eq $bKokoro) { $bKokoro = $false }
 if ($null -eq $sSherpa) { $sSherpa = "" }
@@ -748,9 +798,9 @@ if ($null -eq $sKokoroModel) { $sKokoroModel = "" }
 # opened when the audio starts.
 $dLeadIn = 2.0
 $dGap = 0.3
-$iEspeakRate = 260
+$iEspeakRate = 240
 $iSapiNarratorRate = 4
-$iSapiReaderRate = 6
+$iSapiReaderRate = 5
 
 # ---- reading a SPEAK script ----
 
@@ -806,7 +856,8 @@ function applyGlobal($dGlobal) {
   if ($null -eq $dGlobal) { return }
   foreach ($sKey in @("NarratorVoice", "ReaderVoice", "NarratorPitch", "NarratorScale", "ReaderScale",
                       "ReaderFlatness", "LeadIn", "Gap", "VoiceFolder", "PiperPath", "FfmpegPath",
-                      "KokoroNarrator", "KokoroReader", "Engine", "ReaderGain", "ReaderOnKokoro")) {
+                      "KokoroNarrator", "KokoroReader", "Engine", "ReaderGain", "ReaderOnKokoro",
+                      "ReaderEngine", "PhononReader", "PhononTempo")) {
     if (-not $dGlobal.ContainsKey($sKey)) { continue }
     $sValue = ([string] $dGlobal[$sKey][0]).Trim()
     if ($sValue -eq "") { continue }
@@ -830,6 +881,9 @@ function applyGlobal($dGlobal) {
       "Engine"         { if ($sValue -eq "piper") { $script:bKokoro = $false } }
       "ReaderGain"     { $script:dReaderGain = [double] $sValue }
       "ReaderOnKokoro" { $script:bKokoroForReader = ($sValue -eq "1" -or $sValue.ToLower() -eq "yes") }
+      "ReaderEngine"   { $script:sReaderEngine = $sValue.ToLower() }
+      "PhononReader"   { $script:sPhononReader = $sValue }
+      "PhononTempo"    { $script:dPhononTempo = [double] $sValue }
     }
     note ("[global] " + $sKey + " = " + $sValue)
   }
@@ -883,14 +937,82 @@ function audioName([string] $sScript) {
 # fingerprint, from before this rule, is trusted once and its fingerprint
 # recorded: no date test can settle it, since an unzipped walk can look newer
 # than audio spoken from the very same text.
+# THE VOICES ARE PART OF THE FINGERPRINT (1 November 2026). Only the walk's text
+# was, so slowing the reader changed no fingerprint and no tutorial already spoken
+# was spoken again at the new pace. The voice settings now join the walk's own
+# hash, so a change of voice, pace or pitch respeaks every walk once, and an
+# unchanged walk with unchanged voices is still left alone.
+function voiceSettings() {
+  $oInv = [System.Globalization.CultureInfo]::InvariantCulture
+  # The reader's engine and voice joined on 22 November 2026, so the move to Phonon Russell respeaks every walk once.
+  $sEngine = $sReaderEngine
+  if ($sEngine -eq "phonon") { if ($sPtts -eq "") { $sEngine = "piper" } else { $sEngine = "phonon:" + $sPhononReader + "@" + [string]::Format($oInv, "{0:0.00}", $dPhononTempo) } }
+  return [string]::Format($oInv, "reader={0};narrator={1};narratorPitch={2};message={3};menu={4};keyboard={5};sapiReader={6};sapiNarrator={7};espeak={8};readerEngine={9}",
+    $dReaderScale, $dNarratorScale, $dNarratorPitch, $dReaderPitchMessage, $dReaderPitchMenu, $dReaderPitchKeyboard, $iSapiReaderRate, $iSapiNarratorRate, $iEspeakRate, $sEngine)
+}
+
 function walkFingerprint([string] $sScript) {
-  try { return (Get-FileHash -LiteralPath $sScript -Algorithm SHA256).Hash.ToLower() } catch { return "" }
+  try {
+    $sWalk = (Get-FileHash -LiteralPath $sScript -Algorithm SHA256).Hash.ToLower()
+    $oSha = [System.Security.Cryptography.SHA256]::Create()
+    $aBytes = $oSha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($sWalk + "|" + (voiceSettings)))
+    return ([System.BitConverter]::ToString($aBytes) -replace "-", "").ToLower()
+  } catch { return "" }
+}
+
+# A CACHE OF SPOKEN WALKS (2 November 2026). An unzipped project can carry recordings older than its walks -- every
+# DbDo.zip of 2 November did -- and each unzip then cost about three hours of speech on Jamal's laptop, Kokoro running
+# at a third of real time. Every walk spoken is now also kept under %LOCALAPPDATA%\HomerDev\tutorialCache, named by
+# its fingerprint, which already covers the walk's text and the voices. A walk whose recording is missing or stale is
+# first looked for there, and copied back in seconds when the same text was spoken before. Recordings not used for
+# 90 days are removed.
+$sCacheDir = Join-Path $env:LOCALAPPDATA "HomerDev\tutorialCache"
+$iCacheDays = 90
+
+function cacheSpoken([string] $sScript, [string] $sOut) {
+  try {
+    $sPrint = walkFingerprint $sScript
+    if ($sPrint -eq "" -or -not (Test-Path -LiteralPath $sOut)) { return }
+    if (-not (Test-Path -LiteralPath $sCacheDir)) { New-Item -ItemType Directory -Path $sCacheDir -Force | Out-Null }
+    Copy-Item -LiteralPath $sOut -Destination (Join-Path $sCacheDir ($sPrint + ".mp3")) -Force
+    $dtOld = (Get-Date).AddDays(-$iCacheDays)
+    Get-ChildItem -LiteralPath $sCacheDir -Filter "*.mp3" -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $dtOld } | Remove-Item -Force -ErrorAction SilentlyContinue
+  } catch { note ("  could not keep " + [System.IO.Path]::GetFileName($sOut) + " in the tutorial cache: " + $_) }
+}
+
+function restoreFromCache([string] $sScript, [string] $sOut) {
+  try {
+    $sPrint = walkFingerprint $sScript
+    if ($sPrint -eq "") { return $false }
+    $sCached = Join-Path $sCacheDir ($sPrint + ".mp3")
+    if (-not (Test-Path -LiteralPath $sCached)) { return $false }
+    Copy-Item -LiteralPath $sCached -Destination $sOut -Force
+    (Get-Item -LiteralPath $sCached).LastWriteTime = Get-Date
+    note ("  " + [System.IO.Path]::GetFileName($sOut) + ": the same walk was spoken before, with the same voices; restored from the tutorial cache " + $sCached)
+    markSpoken $sScript $sOut
+    return $true
+  } catch {
+    note ("  the tutorial cache could not restore " + [System.IO.Path]::GetFileName($sOut) + ": " + $_)
+    return $false
+  }
+}
+
+function writeMark([string] $sScript, [string] $sOut) {
+  # The fingerprint, then "quotes safe": spoken since straight quotes stopped breaking Kokoro (kit 1.63.1).
+  # THE MARK SHOWS ITS WORK (kit 1.323.0, 29 November 2026). Two more lines say what the fingerprint was made from:
+  # "walk" and the SHA-256 of the walk's file, and "voices" and the voice settings. verifyTutorials recomputes the
+  # fingerprint from them and compares the walk's hash with the walk on disk, so a build can prove each recording was
+  # spoken from the walk as it stands, without knowing how this tool chooses its voices.
+  $sMark = [System.IO.Path]::ChangeExtension($sOut, ".sha256")
+  try {
+    $sWalkHash = (Get-FileHash -LiteralPath $sScript -Algorithm SHA256).Hash.ToLower()
+    [System.IO.File]::WriteAllText($sMark, (walkFingerprint $sScript) + "`r`nquotes safe`r`nwalk " + $sWalkHash + "`r`nvoices " + (voiceSettings) + "`r`n")
+  } catch { note ("  could not write " + $sMark + ": " + $_) }
 }
 
 function markSpoken([string] $sScript, [string] $sOut) {
-  # The fingerprint, then "quotes safe": spoken since straight quotes stopped breaking Kokoro (kit 1.63.1).
-  $sMark = [System.IO.Path]::ChangeExtension($sOut, ".sha256")
-  try { [System.IO.File]::WriteAllText($sMark, (walkFingerprint $sScript) + "`r`nquotes safe`r`n") } catch { note ("  could not write " + $sMark + ": " + $_) }
+  writeMark $sScript $sOut
+  cacheSpoken $sScript $sOut
 }
 
 function hasStraightQuote([string] $sScript) {
@@ -899,7 +1021,7 @@ function hasStraightQuote([string] $sScript) {
 }
 
 function spokenCurrent([string] $sScript, [string] $sOut) {
-  if (-not (Test-Path -LiteralPath $sOut)) { return $false }
+  if (-not (Test-Path -LiteralPath $sOut)) { return (restoreFromCache $sScript $sOut) }
   $sMark = [System.IO.Path]::ChangeExtension($sOut, ".sha256")
   $sNow = walkFingerprint $sScript
   if (Test-Path -LiteralPath $sMark) {
@@ -912,9 +1034,15 @@ function spokenCurrent([string] $sScript, [string] $sOut) {
       note ("  " + [System.IO.Path]::GetFileName($sOut) + ": spoken before straight quotes were safe, and the walk has some; speaking it again")
       return $false
     }
-    if ($sWas -ne "" -and $sWas -eq $sNow) { note ("  " + [System.IO.Path]::GetFileName($sOut) + ": the walk is unchanged since it was spoken (same fingerprint)"); return $true }
+    if ($sWas -ne "" -and $sWas -eq $sNow) {
+      note ("  " + [System.IO.Path]::GetFileName($sOut) + ": the walk is unchanged since it was spoken (same fingerprint)")
+      # A mark from before kit 1.323.0 gains its walk and voices lines, so verifyTutorials can check it; the fingerprint
+      # is the same, so nothing is spoken again.
+      if ($sMarkText.IndexOf("`nwalk ") -lt 0) { writeMark $sScript $sOut; note ("  " + [System.IO.Path]::GetFileName($sMark) + ": its walk and voices lines were added") }
+      return $true
+    }
     note ("  " + [System.IO.Path]::GetFileName($sOut) + ": the walk has changed since it was spoken (fingerprint " + $sWas.Substring(0, [Math]::Min(12, $sWas.Length)) + " now " + $sNow.Substring(0, [Math]::Min(12, $sNow.Length)) + ")")
-    return $false
+    return (restoreFromCache $sScript $sOut)
   }
   # Audio from before fingerprints is trusted once and its fingerprint recorded: dates cannot settle it, since an
   # unzipped walk can look newer than audio spoken from that same text. Delete an mp3 to have its walk spoken again.
@@ -1150,8 +1278,27 @@ function buildOne([string] $sScript) {
     # Half the lines in a walk are the reader's, and piper speaks a line in a
     # second where Kokoro takes twenty; piper's john, flattened, is also what a
     # screen reader sounds like. Kokoro's naturalness goes where it is heard,
-    # the narrator. KokoroReader=1 in [global] puts the reader on Kokoro too.
-    if ($bKokoro -and $bKokoroForReader -and -not $bWindowsVoices) {
+    # the narrator. ReaderOnKokoro=1 in [global] puts the reader on Kokoro too, as speaker KokoroReader
+    # (corrected 15 November 2026: this line named KokoroReader, which picks the speaker, not the engine).
+    # scripts\auditionVoices renders candidate readers side by side, to choose one by ear.
+    $bSpoken = $false
+    if ($sReaderEngine -eq "phonon" -and $sPtts -ne "" -and -not $bWindowsVoices) {
+      # PHONON RUSSELL (22 November 2026). ptts writes its own sample rate at its own pace; ffmpeg brings it to the
+      # walk's 22050 mono and speeds it by PhononTempo, so the pitch shift and loudness below treat it like any piece.
+      # Straight quotes become curly ones, as for Kokoro, so a quote never splits the argument.
+      $sRaw = $sFile + ".ptts.wav"
+      runVoice $sPtts @("--lang", "en", "--voice", $sPhononReader, (typographicQuotes $sText), "-o", $sRaw) $null "ptts-sr" | Out-Null
+      if (Test-Path -LiteralPath $sRaw) {
+        $sInvTempo = [System.Globalization.CultureInfo]::InvariantCulture
+        runVoice $sFfmpeg @("-y", "-loglevel", "error", "-i", $sRaw, "-af", ("atempo=" + [string]::Format($sInvTempo, "{0:0.00}", $dPhononTempo)),
+                            "-ar", "22050", "-ac", "1", $sFile) $null "ffmpeg-ptts" | Out-Null
+        try { Remove-Item -LiteralPath $sRaw -Force } catch { }
+      }
+      $bSpoken = (Test-Path -LiteralPath $sFile)
+      if (-not $bSpoken) { note ("  Phonon gave no audio for this line, so piper's john reads it: " + $sText) }
+    }
+    if ($bSpoken) { }
+    elseif ($bKokoro -and $bKokoroForReader -and -not $bWindowsVoices) {
       speakKokoro $sText $iKokoroReader $dReaderScale $sFile "kokoro-sr"
     }
     elseif (-not $bWindowsVoices) {
@@ -1413,12 +1560,25 @@ if ($iToSpeak -gt 0) { try {
       Start-Sleep -Seconds 60
     }
     $iWaited = $iWaited + 1
+    # STOP WAITING WHEN NOTHING IS LEFT TO SPEAK (2 November 2026, kit 1.103.0). DbDo's 11:41 cycle waited more than three
+    # hours, first behind DbDo's own 10:34 cycle speaking the same walks into the same folder, then behind EdSharp, though
+    # by 12:57 every walk it needed was spoken and current. Every five minutes the walks are tested again -- the test also
+    # restores a walk from the tutorial cache -- and with nothing left to speak, the build leaves the line.
+    if ($iWaited % 5 -eq 0) {
+      $iStill = @($lsScripts | Where-Object { $bLive -or $sOnly -ne "" -or -not (spokenCurrent $_ (Join-Path $sAudioDir (audioName $_))) }).Count
+      if ($iStill -eq 0) {
+        say ("While this build waited, every walk became spoken and current, by another build or from the tutorial cache, so it stops waiting after " + $iWaited + " minutes and speaks nothing.")
+        try { $oMutex.Dispose() } catch { }
+        $oMutex = $null
+        break
+      }
+    }
     $sNow = speakingNow
     if ($iWaited -eq 1) { say ("Another Homer build is speaking its tutorials" + $(if ($sNow) { ": " + $sNow } else { "" }) + (aheadWords $iAhead) + ". Waiting, so neither crawls; builds speak in the order they arrived.") }
     else { say ("  still waiting, " + $iWaited + " minutes" + $(if ($sNow) { "; " + $sNow } else { "" }) + (aheadWords $iAhead)) }
   }
   if ($sTicket) { try { Remove-Item -LiteralPath $sTicket -Force } catch { } }
-  if ($iWaited -gt 0) { say ("Its turn has come after " + $iWaited + $(if ($iWaited -eq 1) { " minute" } else { " minutes" }) + "; speaking now.") }
+  if ($iWaited -gt 0 -and $oMutex -ne $null) { say ("Its turn has come after " + $iWaited + $(if ($iWaited -eq 1) { " minute" } else { " minutes" }) + "; speaking now.") }
 } catch { note ("tutorial mutex not available: " + $_); $oMutex = $null; if ($sTicket) { try { Remove-Item -LiteralPath $sTicket -Force } catch { } } } } else { note "every walk is already spoken and current, so no wait for the voices" }
 retireOldAudio
 $iWalk = 0
@@ -1475,8 +1635,12 @@ function writePlaylist() {
     $sMp3 = Join-Path $sAudioDir (audioName $sScript)
     if (-not (Test-Path -LiteralPath $sMp3)) { continue }
     $sTitle = $sStem
-    foreach ($sLine in (Get-Content -LiteralPath $sScript)) {
-      if ($sLine -match "^\s*Title\s*=\s*(.+?)\s*$") { $sTitle = $matches[1]; break }
+    # THE WALK'S OWN TITLE, FROM [about] (29 November 2026). The first Title line won, and an overview walk opens with a
+    # [feed] section whose Title names the whole feed, so DbDo's playlist called walk 0 "DbDo Walkthroughs".
+    $sSection = ""
+    foreach ($sLine in (Get-Content -LiteralPath $sScript -Encoding UTF8)) {
+      if ($sLine -match "^\s*\[(.+?)\]\s*$") { $sSection = $matches[1].ToLower(); continue }
+      if ($sSection -eq "about" -and $sLine -match "^\s*Title\s*=\s*(.+?)\s*$") { $sTitle = $matches[1]; break }
     }
     $iSeconds = audioSeconds $sMp3
     if ($iSeconds -ge 0) { $iTotal = $iTotal + $iSeconds }

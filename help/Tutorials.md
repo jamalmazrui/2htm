@@ -512,7 +512,7 @@ Confirm the wording with a live run: buildTutorials -live.
 
 ### Step 5: Alt+V
 
-I tick View output directory, so the folder opens when the page is ready.
+I mark View output directory, so the folder opens when the page is ready.
 
 Screen reader:
 
@@ -1221,7 +1221,7 @@ Confirm the wording with a live run: buildTutorials -live.
 
 ### Step 7
 
-Logging is automatic, so there is no box to tick for it. Every run's log is kept in the program's logs folder, under your local application data, and Help names that folder.
+Logging is automatic, so there is no box to mark for it. Every run's log is kept in the program's logs folder, under your local application data, and Help names that folder.
 
 Confirm the wording with a live run: buildTutorials -live.
 

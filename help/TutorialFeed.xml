@@ -5,7 +5,7 @@
     <link>Tutorials.htm</link>
     <description></description>
     <language>en-us</language>
-    <lastBuildDate>Fri, 30 Oct 2026 19:16:38 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 08 Dec 2026 21:35:54 +0000</lastBuildDate>
     <itunes:author></itunes:author>
     <itunes:explicit>false</itunes:explicit>
     <itunes:category text="Technology"/>
@@ -14,7 +14,7 @@
       <description>Nothing to set up; this walk only listens. Full transcript: Tutorials.htm#0-0-overview</description>
       <link>Tutorials.htm#0-0-overview</link>
       <guid isPermaLink="false">homer-tutorial_0_overview</guid>
-      <enclosure url="tutorials/0_Overview.mp3" length="864379" type="audio/mpeg"/>
+      <enclosure url="tutorials/0_Overview.mp3" length="865667" type="audio/mpeg"/>
       <itunes:duration>00:02:00</itunes:duration>
       <itunes:explicit>false</itunes:explicit>
     </item>
@@ -23,8 +23,8 @@
       <description>2htm installed; the dialog open with Alt+Control+2. Full transcript: Tutorials.htm#0a-1-user-interface</description>
       <link>Tutorials.htm#0a-1-user-interface</link>
       <guid isPermaLink="false">homer-tutorial_1_user_interface</guid>
-      <enclosure url="tutorials/1_User_Interface.mp3" length="1341491" type="audio/mpeg"/>
-      <itunes:duration>00:03:16</itunes:duration>
+      <enclosure url="tutorials/1_User_Interface.mp3" length="1319263" type="audio/mpeg"/>
+      <itunes:duration>00:03:18</itunes:duration>
       <itunes:explicit>false</itunes:explicit>
     </item>
     <item>
@@ -32,8 +32,8 @@
       <description>2htm_setup.exe downloaded from the 2htm releases page on GitHub. Full transcript: Tutorials.htm#0b-2-install-and-launch</description>
       <link>Tutorials.htm#0b-2-install-and-launch</link>
       <guid isPermaLink="false">homer-tutorial_2_install_and_launch</guid>
-      <enclosure url="tutorials/2_Install_and_Launch.mp3" length="1321980" type="audio/mpeg"/>
-      <itunes:duration>00:03:07</itunes:duration>
+      <enclosure url="tutorials/2_Install_and_Launch.mp3" length="1310775" type="audio/mpeg"/>
+      <itunes:duration>00:03:11</itunes:duration>
       <itunes:explicit>false</itunes:explicit>
     </item>
     <item>
@@ -41,8 +41,8 @@
       <description>A long Word document of your own, and Microsoft Word installed. Full transcript: Tutorials.htm#0c-3-read-a-word-report-in-the-browser</description>
       <link>Tutorials.htm#0c-3-read-a-word-report-in-the-browser</link>
       <guid isPermaLink="false">homer-tutorial_3_read_a_word_report_in_the_browser</guid>
-      <enclosure url="tutorials/3_Read_a_Word_Report_in_the_Browser.mp3" length="1377643" type="audio/mpeg"/>
-      <itunes:duration>00:03:20</itunes:duration>
+      <enclosure url="tutorials/3_Read_a_Word_Report_in_the_Browser.mp3" length="1361209" type="audio/mpeg"/>
+      <itunes:duration>00:03:23</itunes:duration>
       <itunes:explicit>false</itunes:explicit>
     </item>
     <item>
@@ -50,8 +50,8 @@
       <description>A PDF of your own, such as a statement or a manual. Full transcript: Tutorials.htm#0d-4-make-a-pdf-readable</description>
       <link>Tutorials.htm#0d-4-make-a-pdf-readable</link>
       <guid isPermaLink="false">homer-tutorial_4_make_a_pdf_readable</guid>
-      <enclosure url="tutorials/4_Make_a_PDF_Readable.mp3" length="1142883" type="audio/mpeg"/>
-      <itunes:duration>00:02:42</itunes:duration>
+      <enclosure url="tutorials/4_Make_a_PDF_Readable.mp3" length="1130582" type="audio/mpeg"/>
+      <itunes:duration>00:02:44</itunes:duration>
       <itunes:explicit>false</itunes:explicit>
     </item>
     <item>
@@ -59,8 +59,8 @@
       <description>A document of your own; any of the supported kinds. Full transcript: Tutorials.htm#0e-5-make-plain-text-to-listen-to</description>
       <link>Tutorials.htm#0e-5-make-plain-text-to-listen-to</link>
       <guid isPermaLink="false">homer-tutorial_5_make_plain_text_to_listen_to</guid>
-      <enclosure url="tutorials/5_Make_Plain_Text_to_Listen_To.mp3" length="1067902" type="audio/mpeg"/>
-      <itunes:duration>00:02:32</itunes:duration>
+      <enclosure url="tutorials/5_Make_Plain_Text_to_Listen_To.mp3" length="1056902" type="audio/mpeg"/>
+      <itunes:duration>00:02:34</itunes:duration>
       <itunes:explicit>false</itunes:explicit>
     </item>
     <item>
@@ -68,8 +68,8 @@
       <description>A presentation or a workbook of your own, and Microsoft Office installed. Full transcript: Tutorials.htm#0f-6-convert-slides-and-spreadsheets</description>
       <link>Tutorials.htm#0f-6-convert-slides-and-spreadsheets</link>
       <guid isPermaLink="false">homer-tutorial_6_convert_slides_and_spreadsheets</guid>
-      <enclosure url="tutorials/6_Convert_Slides_and_Spreadsheets.mp3" length="1124257" type="audio/mpeg"/>
-      <itunes:duration>00:02:41</itunes:duration>
+      <enclosure url="tutorials/6_Convert_Slides_and_Spreadsheets.mp3" length="1113194" type="audio/mpeg"/>
+      <itunes:duration>00:02:43</itunes:duration>
       <itunes:explicit>false</itunes:explicit>
     </item>
     <item>
@@ -77,8 +77,8 @@
       <description>A folder holding several documents, such as meeting papers. Full transcript: Tutorials.htm#0g-7-convert-a-whole-folder</description>
       <link>Tutorials.htm#0g-7-convert-a-whole-folder</link>
       <guid isPermaLink="false">homer-tutorial_7_convert_a_whole_folder</guid>
-      <enclosure url="tutorials/7_Convert_a_Whole_Folder.mp3" length="1242220" type="audio/mpeg"/>
-      <itunes:duration>00:02:53</itunes:duration>
+      <enclosure url="tutorials/7_Convert_a_Whole_Folder.mp3" length="1231501" type="audio/mpeg"/>
+      <itunes:duration>00:02:56</itunes:duration>
       <itunes:explicit>false</itunes:explicit>
     </item>
     <item>
@@ -86,8 +86,8 @@
       <description>A document in File Explorer, and a command prompt. Full transcript: Tutorials.htm#0h-8-convert-from-explorer-and-the-command-line</description>
       <link>Tutorials.htm#0h-8-convert-from-explorer-and-the-command-line</link>
       <guid isPermaLink="false">homer-tutorial_8_convert_from_explorer_and_the_command_line</guid>
-      <enclosure url="tutorials/8_Convert_from_Explorer_and_the_Command_Line.mp3" length="1026559" type="audio/mpeg"/>
-      <itunes:duration>00:02:23</itunes:duration>
+      <enclosure url="tutorials/8_Convert_from_Explorer_and_the_Command_Line.mp3" length="1021766" type="audio/mpeg"/>
+      <itunes:duration>00:02:25</itunes:duration>
       <itunes:explicit>false</itunes:explicit>
     </item>
     <item>
@@ -95,7 +95,7 @@
       <description>Nothing to set up; this walk only listens. Full transcript: Tutorials.htm#0i-9-conclusion</description>
       <link>Tutorials.htm#0i-9-conclusion</link>
       <guid isPermaLink="false">homer-tutorial_9_conclusion</guid>
-      <enclosure url="tutorials/9_Conclusion.mp3" length="607523" type="audio/mpeg"/>
+      <enclosure url="tutorials/9_Conclusion.mp3" length="595004" type="audio/mpeg"/>
       <itunes:duration>00:01:30</itunes:duration>
       <itunes:explicit>false</itunes:explicit>
     </item>

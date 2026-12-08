@@ -14,9 +14,9 @@
 ; 2htm installs no components of its own: it drives the Microsoft Office
 ; already on the machine, and converts through the Homer kit's code, which is
 ; inside 2htm.exe. The
-; finish page therefore offers only Launch (ticked) and Open the user guide
-; (unticked), which is what the installer before the kit offered, with the
-; guide box now unticked as the kit's finish-page rule asks.
+; finish page therefore offers only Launch (marked) and Open the user guide
+; (unmarked), which is what the installer before the kit offered, with the
+; guide box now unmarked as the kit's finish-page rule asks.
 ;
 ; It keeps the File Explorer verb the earlier installers registered, "Convert
 ; via 2htm", now pointing at exec\2htm.exe.
@@ -185,8 +185,8 @@ Root: HKLM; Subkey: "SOFTWARE\Classes\*\shell\2htm\command"; \
 
 [Run]
 ; FINISH-PAGE ORDER, the HomerDev rule: Install, Update, Reinstall groups
-; (none here: 2htm installs no components), then Launch ticked, then Open
-; the user guide unticked.
+; (none here: 2htm installs no components), then Launch marked, then Open
+; the user guide unmarked.
 ;
 ; Launch only leaves a marker. The program starts from CurStepChanged(ssDone),
 ; after the Results box has been read and closed. TWO pairs of quotes: this
@@ -195,11 +195,11 @@ Root: HKLM; Subkey: "SOFTWARE\Classes\*\shell\2htm\command"; \
 FileName: "{cmd}"; \
   Parameters: "/c md ""{localappdata}\{#AppName}\logs"" 2>nul & echo launch > ""{localappdata}\{#AppName}\logs\{#AppName}_launch.flag"""; \
   Description: "Launch {#AppName} (desktop hotkey {#HotKeyDisplay})"; \
-  Flags: postinstall skipifsilent runhidden runasoriginaluser
+  Flags: postinstall runhidden runasoriginaluser; Check: homerLaunchWanted
 
 FileName: "{app}\help\{#AppName}.htm"; \
   Description: "Open the user guide"; \
-  Flags: postinstall shellexec nowait skipifsilent skipifdoesntexist runasoriginaluser unchecked
+  Flags: postinstall shellexec nowait skipifdoesntexist runasoriginaluser unchecked; Check: homerFinishRuns
 
 [UninstallDelete]
 ; ONLY WHAT 2htm MADE FOR ITSELF: its logs. Its saved settings,
@@ -214,7 +214,7 @@ Type: filesandordirs; Name: "{localappdata}\{#AppName}\logs"
 //      it drives the Office already on the machine, and the
 //      installer before the kit offered none -- so the table is empty; a
 //      component added later is one homerAdd and three [Run] entries;
-//    - the ticked boxes recorded when Finish is pressed (homerNoteTicked), so
+//    - the marked boxes recorded when Finish is pressed (homerNoteTicked), so
 //      the Results box reports only what was asked for this session;
 //    - the Results box first, the launch after it.
 //
@@ -223,7 +223,7 @@ Type: filesandordirs; Name: "{localappdata}\{#AppName}\logs"
 //      Install, Update or Reinstall truthfully;
 //    - keeps the setup log with the program's own logs;
 //    - shows one Results box of what was done, then starts 2htm if the
-//      Launch box was ticked -- in that order, so the box is not hidden behind
+//      Launch box was marked -- in that order, so the box is not hidden behind
 //      the program's window.
 //  Comments inside [Code] use // or (* *), never ;.
 #include HomerDev + "\Templates\HomerComponents.iss"
@@ -246,6 +246,9 @@ end;
 //  again at the end it would find this very install and call it a reinstall.
 function InitializeSetup(): Boolean;
 begin
+  //  setup.exe /defaults: every default taken, as Enter on every screen would (HomerComponents.iss, kit 1.85.0);
+  //  /verysilent /defaults takes them with no screens at all. Added 8 December 2026.
+  if homerStartForDefaults() then begin Result := False; exit; end;
   sPriorVersion := priorVersion();
   Result := True;
 end;
@@ -368,6 +371,13 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssPostInstall then
+  begin
+    //  EVERY VERB BEFORE THE CHECKBOXES (22 November 2026, the kit's installer pattern): the kit's homerProbeAll asks the
+    //  screen readers now, with the progress bar still showing, so the finish page is known before it appears and
+    //  nothing is checked after it. 2htm installs no components, so the screen readers are all it asks.
+    homerProbeAll(True);
+  end;
   if CurStep = ssDone then
   begin
     keepSetupLog();

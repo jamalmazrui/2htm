@@ -69,8 +69,10 @@ import glob
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -107,6 +109,23 @@ lsGeneratedFiles = ["version.py", "version.cs"]   # written by every build
 lsTextExtensions = (".cs", ".py", ".ps1", ".md", ".htm", ".inix", ".txt", ".iss", ".cmd", ".bat")
 
 sScriptDir = os.path.dirname(os.path.abspath(__file__))
+
+
+
+def gitCarriedFiles(sProject):
+    """The files git tracks or would add in a project, as whole paths, from git ls-files; [] when there is no repository
+    or git cannot be run, and the caller then reads the whole tree."""
+    if not os.path.isdir(os.path.join(sProject, ".git")): return []
+    try:
+        oRun = subprocess.run(["git", "-C", sProject, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                              capture_output=True, timeout=300)
+    except Exception as oError:
+        logLine("git ls-files could not run: %s" % oError)
+        return []
+    logLine("git ls-files: exit %d, %d bytes" % (oRun.returncode, len(oRun.stdout)))
+    if oRun.returncode != 0: return []
+    lsFiles = sorted({s for s in oRun.stdout.decode("utf-8", "replace").split("\0") if s})
+    return [os.path.join(sProject, s.replace("/", os.sep)) for s in lsFiles]
 
 
 def projectRoot(sStart):
@@ -468,7 +487,9 @@ def checkEncoding():
     lsWrong = []
     iChecked = 0
     for sDirPath, lsDirs, lsNames in os.walk(sRoot):
-        lsDirs[:] = [s for s in lsDirs if s.lower() not in lsSkipFolders]
+        # HARVESTED PAGES KEEP THEIR OWN ENCODING (1.208.0): data\\harvests holds other people's web pages as they were
+        # fetched, read by the builder and never pushed; 111 of them refused AppHelpGuides' push on 11 November 2026.
+        lsDirs[:] = [s for s in lsDirs if s.lower() not in lsSkipFolders and not (s.lower() == "harvests" and os.path.basename(sDirPath).lower() == "data")]
         for sName in sorted(lsNames):
             if sName.lower() in lsGeneratedFiles: continue
             if not sName.lower().endswith(lsTextExtensions): continue
@@ -483,7 +504,7 @@ def checkEncoding():
             if not binData: continue
             iChecked += 1
             bBom = binData.startswith(b"\xef\xbb\xbf")
-            bWantBom = not sName.lower().endswith((".cmd", ".bat", "version.txt"))
+            bWantBom = not sName.lower().endswith((".cmd", ".bat", "version.txt")) and sName.lower() not in (".gitattributes", ".gitignore")
             if bBom != bWantBom:
                 lsWrong.append("%s: %s a byte order mark" %
                                (sShown, "should not have" if bBom else "needs"))
@@ -792,8 +813,8 @@ def finishEntries(sText):
 
 def checkFinishPage():
     r"""THE FINISH PAGE'S RULES (1.43.51; help\FinishPage.md). In every installer
-    script: an Install or Update box is ticked, a Reinstall box never is, and
-    Launch is ticked; every component box says Install, Update or Reinstall;
+    script: an Install or Update box is marked, a Reinstall box never is, and
+    Launch is marked; every component box says Install, Update or Reinstall;
     nothing starts NVDA (opening an .nvda-addon or running nvda.exe), and no
     label says NVDA must be running. EdSharp's and DbDo's installers broke the
     first rule on 30 September after being called migrated."""
@@ -809,7 +830,7 @@ def checkFinishPage():
                     oMatch = re.search(sName + r':\s*("(?:[^"]|"")*"|[^;]+)', sEntry, re.I)
                     return oMatch.group(1).strip().strip('"') if oMatch else ""
                 sCheck = field("Check"); sFlags = field("Flags").lower(); sDesc = field("Description"); sFile = field("Filename")
-                bUnticked = "unchecked" in sFlags
+                bUnmarked = "unchecked" in sFlags
                 oVerb = re.search(r"is(Install|Update|Reinstall)|(?:Needs?)(Install|Update)|(IsCurrent|AreCurrent)|isModel(Install|Reinstall)", sCheck)
                 sVerb = ""
                 if oVerb:
@@ -818,9 +839,9 @@ def checkFinishPage():
                 elif re.match(r"^(Install|Update|Reinstall)\b", sDesc):
                     sVerb = sDesc.split()[0]
                 sWhat = sDesc or sFile
-                if sVerb in ("Install", "Update") and bUnticked: lsBad.append("%s: %s box not ticked: %s" % (sRel, sVerb, sWhat))
-                if sVerb == "Reinstall" and not bUnticked: lsBad.append("%s: Reinstall box ticked: %s" % (sRel, sWhat))
-                if re.search(r"launch", sDesc, re.I) and bUnticked: lsBad.append("%s: Launch box not ticked" % sRel)
+                if sVerb in ("Install", "Update") and bUnmarked: lsBad.append("%s: %s box not marked: %s" % (sRel, sVerb, sWhat))
+                if sVerb == "Reinstall" and not bUnmarked: lsBad.append("%s: Reinstall box marked: %s" % (sRel, sWhat))
+                if re.search(r"launch", sDesc, re.I) and bUnmarked: lsBad.append("%s: Launch box not marked" % sRel)
                 if not sVerb and not re.search(r"launch|open|guide|read|view", sDesc, re.I):
                     lsBad.append("%s: box without Install, Update or Reinstall: %s" % (sRel, sWhat))
                 if re.search(r"nvda-addon|nvda\.exe|GetNvdaPath", sFile, re.I): lsBad.append("%s: box starts NVDA: %s" % (sRel, sFile))
@@ -881,6 +902,98 @@ def checkMainThread():
         return finding("mainthread", "fail", "the clipboard and file dialogs need Main to carry [STAThread] directly: " + "; ".join(lsBad[:4]))
     if not iMains: return finding("mainthread", "skip", "no Windows Forms program with a Main method")
     return finding("mainthread", "pass", "%s with [STAThread] directly on it" % countNoun(iMains, "Main method"))
+
+
+def newerPythonSyntax(sText):
+    """[(line, what)] for each f-string that only Python 3.12 or later can read: a string inside its braces quoted with
+    the same quote mark as the f-string itself. Read with tokenize, which from Python 3.12 gives an f-string's parts;
+    on an older Python, compiling the file finds the same thing as a syntax error."""
+    import io, tokenize
+    lFound = []
+    if sys.version_info < (3, 12):
+        try: compile(sText, "<check>", "exec")
+        except SyntaxError as oError: lFound.append((oError.lineno or 0, str(oError.msg)))
+        return lFound
+    def delimiter(sToken):
+        sBody = sToken.lstrip("rRbBfFuU")
+        return sBody[:3] if sBody[:3] in ('"""', "'''") else sBody[:1]
+    def clashes(sInner, sOuter):
+        # Before 3.12 a string inside an f-string ended it if it used the f-string's own delimiter: any use of the
+        # quote mark inside a one-quote f-string, or the same three quotes inside a triple-quoted one.
+        return sInner[:1] == sOuter if len(sOuter) == 1 else sInner == sOuter
+    lsOpen = []
+    try:
+        for oToken in tokenize.generate_tokens(io.StringIO(sText).readline):
+            if oToken.type == tokenize.FSTRING_START:
+                sQuote = delimiter(oToken.string)
+                if any(clashes(sQuote, s) for s in lsOpen): lFound.append((oToken.start[0], "an f-string inside an f-string with the same quote mark"))
+                lsOpen.append(sQuote)
+            elif oToken.type == tokenize.FSTRING_END:
+                if lsOpen: lsOpen.pop()
+            elif oToken.type == tokenize.STRING and lsOpen:
+                sQuote = delimiter(oToken.string)
+                if any(clashes(sQuote, s) for s in lsOpen): lFound.append((oToken.start[0], "a string quoted with %s inside an f-string quoted the same way" % sQuote))
+    except (tokenize.TokenError, SyntaxError, IndentationError) as oError:
+        lFound.append((0, "could not be read: %s" % oError))
+    return lFound
+
+
+def checkOldPython():
+    """NVDA RUNS ITS OWN PYTHON (kit 1.310.0). NVDA 2025 runs Python 3.11, which cannot read an f-string holding a string
+    in its own quote mark -- f"{d.get("x")}" -- though the Python 3.13 of a build reads it gladly. HomerView declared
+    NVDA 2025.1 as its minimum, yet one such line in pageExplorer stopped it loading at all on NVDA 2025.3.2 (GitHub
+    issue 4, August 2026), and nothing in the build noticed. Every .py file of an NVDA add-on -- in an addon folder or a
+    scripts nvda folder -- is checked for syntax newer than Python 3.11."""
+    lsBad, iFiles = [], 0
+    for sPath in sourceFiles():
+        sShown = os.path.relpath(sPath, sRoot).replace(os.sep, "/")
+        if not sPath.lower().endswith(".py") or not re.search(r"(^|/)(addon|nvda)/", sShown.lower()): continue
+        iFiles += 1
+        for iLine, sWhat in newerPythonSyntax(readText(sPath)):
+            lsBad.append("%s line %d: %s" % (sShown, iLine, sWhat))
+    for sLine in lsBad: logLine("OLD PYTHON: " + sLine)
+    if lsBad:
+        return finding("oldpython", "fail", "NVDA 2025 runs Python 3.11, which cannot read: " + "; ".join(lsBad[:4]))
+    if not iFiles: return finding("oldpython", "skip", "no NVDA add-on Python files")
+    return finding("oldpython", "pass", "%s readable by NVDA 2025's Python 3.11" % countNoun(iFiles, "add-on Python file"))
+
+
+def checkPageScripts():
+    """A PAGE SCRIPT THAT DOES NOT PARSE IS A COMMAND THAT NEVER WORKS (kit 1.310.0). HomerView sends JavaScript to the
+    page from Python strings; one stray brace in the page explorer's script made its Y command fail on every page for
+    four months (GitHub issue 3, and pull request 2, which found the brace), and nothing in the build noticed, since to
+    Python the script is only a string. Every triple-quoted string of a .py file that begins as a JavaScript function
+    -- (() => or (function -- is given to Node's own syntax check. Without Node on this computer the check is skipped."""
+    sNode = shutil.which("node")
+    lsBad, iScripts = [], 0
+    oScript = re.compile(r'(?:r|R)?"""\s*(\(\(\)\s*=>|\(function\b|\(async\s*\(\)\s*=>)')
+    for sPath in sourceFiles():
+        if not sPath.lower().endswith(".py"): continue
+        sText = readText(sPath)
+        for oMatch in oScript.finditer(sText):
+            iEnd = sText.find('"""', oMatch.end())
+            if iEnd < 0: continue
+            iScripts += 1
+            if not sNode: continue
+            sScript = sText[oMatch.start(1):iEnd]
+            iLine = sText.count("\n", 0, oMatch.start(1)) + 1
+            sTemp = os.path.join(tempfile.gettempdir(), "homerPageScript-%d.js" % os.getpid())
+            open(sTemp, "w", encoding="utf-8").write(sScript)
+            try:
+                oRun = subprocess.run([sNode, "--check", sTemp], capture_output=True, text=True, timeout=60)
+                if oRun.returncode != 0:
+                    sWhy = next((s for s in oRun.stderr.splitlines() if "Error" in s), "does not parse")
+                    oAt = re.search(r":(\d+)\s*$", oRun.stderr.splitlines()[0]) if oRun.stderr else None
+                    lsBad.append("%s, the script at line %d%s: %s" % (os.path.relpath(sPath, sRoot), iLine,
+                                 (", its line %s" % oAt.group(1)) if oAt else "", sWhy.strip()))
+            finally:
+                try: os.remove(sTemp)
+                except OSError: pass
+    for sLine in lsBad: logLine("PAGE SCRIPT: " + sLine)
+    if not iScripts: return finding("pagescripts", "skip", "no JavaScript page script in a Python string")
+    if not sNode: return finding("pagescripts", "skip", "%s found, but Node is not on this computer to check them" % countNoun(iScripts, "page script"))
+    if lsBad: return finding("pagescripts", "fail", "a page script that does not parse never runs: " + "; ".join(lsBad[:4]))
+    return finding("pagescripts", "pass", "%s parsed by Node" % countNoun(iScripts, "page script"))
 
 
 def issSectionEntries(sText, sSection):
@@ -986,7 +1099,15 @@ def checkKeys():
         else:
             lsCombos = re.findall(r"\b(?:Alt\+Control|Control\+Alt)(?:\+Shift)?\+\w+", sText)
         for sKey in lsCombos:
-            if sKey.rsplit("+", 1)[1].lower() in lsNavigation: continue
+            # A MODIFIER NAMED IN PROSE IS NOT A KEY (1 November 2026): "Alt+Control+Shift
+            # with an arrow" names a set of modifiers, and the pattern took Shift for the
+            # key. Number Pad 5 (NumPad5, Clear) is a navigation key with the arrows: the
+            # screen readers' table keys use it to read the cell.
+            sLast = sKey.rsplit("+", 1)[1].lower()
+            if sLast in ("shift", "alt", "control", "ctrl"): continue
+            # Number-pad 1 to 9, as NVDA names them, are Home, the arrows and the page keys with NumLock off
+            # (2 November 2026): DbDo's NVDA add-on binds Alt+Control with them for the same table keys.
+            if sLast in lsNavigation or sLast in ("numpad5", "clear", "number", "numpad") or re.match(r"^numpad[1-9]$", sLast): continue
             # The app's own desktop shortcut, as its installer declares it,
             # is the sanctioned use: FileDir's Hotkeys.inix lists Alt+Control+F
             # because that is how FileDir is opened, and HomerView's NVDA
@@ -1072,6 +1193,197 @@ def checkKeys():
     return finding("keys", "pass", "0 reserved combinations, 0 access keys claimed twice")
 
 
+def checkLaunchWords():
+    """ONE NAME, ONE SENTENCE IN EVERY LAUNCH APP (1.221.0, the author's ruling of 12 November 2026: the same command has
+    the same name, description and binding in every launch app). Browse local source, Choose output directory, Use
+    configuration and View output directory do the same thing in 2htm, BatCon, extCheck, HomerScribe, urlCheck and
+    urlFido, so each takes the kit's sentence, passed as "" to LaunchDialog; an app that words its own fails. Source
+    paths and Output directory say what the app reads and writes, so their tips are its own."""
+    lsHits = []
+    for sPath in sourceFiles():
+        if not sPath.lower().endswith((".cs", ".py")): continue
+        if os.path.dirname(os.path.abspath(sPath)) != os.path.abspath(sRoot): continue
+        sText = readText(sPath)
+        for sCall, lsWhich in (("addSourceBand", [(2, "Browse local source")]), ("addOutputBand", [(2, "Choose output directory")]),
+                               ("addOperationBands", [(3, "Use configuration"), (5, "View output directory")])):
+            for oCall in re.finditer(r"\b" + sCall + r"\s*\(", sText):
+                lsArgs, sCur, iDepth, sQuote, k = [], "", 1, "", oCall.end()
+                while k < len(sText) and iDepth:
+                    ch = sText[k]
+                    if sQuote:
+                        if ch == "\\": sCur += sText[k:k + 2]; k += 2; continue
+                        if ch == sQuote: sQuote = ""
+                    elif ch in "\"'": sQuote = ch
+                    elif ch in "([{": iDepth += 1
+                    elif ch in ")]}":
+                        iDepth -= 1
+                        if not iDepth: break
+                    elif ch == "," and iDepth == 1: lsArgs.append(sCur.strip()); sCur = ""; k += 1; continue
+                    sCur += ch; k += 1
+                lsArgs.append(sCur.strip())
+                for iArg, sLabel in lsWhich:
+                    if iArg < len(lsArgs) and lsArgs[iArg] not in ('""', "''", "null", "None"):
+                        lsHits.append("%s: %s has its own tip, %s; pass \"\" for the kit's sentence" % (os.path.basename(sPath), sLabel, lsArgs[iArg][:60]))
+    # THE STANDARD SWITCHES IN THE KIT'S WORDS (1.258.0, 18 November 2026). The 12 November alignment of -f, -u, -v, -d
+    # and -h never reached four apps' repositories, and nothing failed: their help still said "exit" in one, "Overwrite
+    # an existing csv" in another. A launch app's own code must now name each switch's sentence -- LaunchDialog's
+    # constant, or its words -- read from the kit's Lbc.cs.
+    lsLaunchCode = [p for p in sourceFiles() if p.lower().endswith((".cs", ".py")) and os.path.dirname(os.path.abspath(p)) == os.path.abspath(sRoot)]
+    if any(re.search(r"\baddOperationBands\s*\(", readText(p)) for p in lsLaunchCode):
+        try:
+            import kind
+            sKitLbc = os.path.join(kind.findKit([sRoot]) or "", "exec", "CSharp", "Lbc.cs")
+        except Exception:
+            sKitLbc = ""
+        if sKitLbc and os.path.isfile(sKitLbc):
+            sLbc = readText(sKitLbc)
+            sCode = "\n".join(readText(p) for p in lsLaunchCode)
+            for sConst, sSwitch in (("forceSwitch", "-f"), ("useConfigSwitch", "-u"), ("viewOutputSwitch", "-v"), ("defaultSettingsSwitch", "-d"), ("helpSwitch", "-h")):
+                oConst = re.search(r"public const string " + sConst + r'\s*=\s*"((?:[^"\\]|\\.)*)"', sLbc)
+                if not oConst: continue
+                if ("LaunchDialog." + sConst) not in sCode and oConst.group(1) not in sCode:
+                    lsHits.append("%s is not in the kit's words, \"%s\"; use LaunchDialog.%s" % (sSwitch, oConst.group(1)[:50], sConst))
+        else:
+            logLine("launch words: the kit's Lbc.cs was not found, so the switches were not compared")
+    if not lsHits:
+        return finding("launch words", "pass" if any(re.search(r"\baddOperationBands\s*\(", readText(p)) for p in sourceFiles() if p.lower().endswith((".cs", ".py"))) else "skip",
+                       "the standard launch controls use the kit's sentences" )
+    for sHit in lsHits: logLine("launch words: " + sHit)
+    return finding("launch words", "fail", "; ".join(lsHits))
+
+
+def checkReaderKeys():
+    """THE READER'S OWN KEYS STAY THE READER'S (1.259.0, 18 November 2026). Homer never breaks a screen reader's key
+    (the author's rule of 2 November 2026), and data\\KeyOwnership.inix marks JAWS's voice-rate keys, its mouse keys
+    and the like "never bind". The suite's key gate reads only SuiteCommands.inix, so DbDo's grid keys, handled outside
+    the router, went unread: Column Top and Column Bottom took Alt+Control+PageUp and PageDown, JAWS's temporary voice
+    rate, and DbDo's JAWS key map handed them on, though Control+Home and Control+End did the same thing. This reads
+    the app's own key file -- configs\\Hotkeys.inix, or the [Hotkeys] section of configs\\<App>.inix -- and fails a
+    key that KeyOwnership.inix gives to Windows or a reader everywhere and does not approve. HomerView, which runs in
+    the reader's own browser and adds keys only where its reader has none, is left to the suite gate."""
+    if appName().lower() == "homerview": return finding("reader keys", "skip", "HomerView's keys are checked by the suite gate")
+    lsFiles = [os.path.join(sRoot, "configs", "Hotkeys.inix"), os.path.join(sRoot, "configs", appName() + ".inix")]
+    dKeys = {}
+    for sPath in lsFiles:
+        if not os.path.isfile(sPath): continue
+        sSection = ""
+        for sLine in readText(sPath).splitlines():
+            sTrim = sLine.strip()
+            if not sTrim or sTrim.startswith(";"): continue
+            if sTrim.startswith("[") and sTrim.endswith("]"): sSection = sTrim[1:-1].strip().lower(); continue
+            if os.path.basename(sPath).lower() != "hotkeys.inix" and sSection != "hotkeys": continue
+            if "=" not in sTrim: continue
+            sName, sValue = sTrim.split("=", 1)
+            for sKey in re.split(r"\s+or\s+", sValue.split(",")[0].strip()):
+                if sKey.strip(): dKeys.setdefault(sKey.strip().lower(), []).append(sName.strip())
+    if not dKeys: return finding("reader keys", "skip", "no key file in configs")
+    try:
+        import kind
+        sOwnership = os.path.join(kind.findKit([sRoot]) or "", "data", "KeyOwnership.inix")
+    except Exception:
+        sOwnership = ""
+    if not os.path.isfile(sOwnership): return finding("reader keys", "skip", "the kit's KeyOwnership.inix was not found")
+    lsBad = []
+    sKey, dNow = "", {}
+    lsEntries = []
+    for sLine in readText(sOwnership).splitlines() + ["[end]"]:
+        sTrim = sLine.strip()
+        if sTrim.startswith("[") and sTrim.endswith("]"):
+            if sKey: lsEntries.append((sKey, dNow))
+            sKey, dNow = (sTrim[5:-1].strip() if sTrim.lower().startswith("[key ") else ""), {}
+        elif "=" in sTrim and not sTrim.startswith(";"):
+            sName, sValue = sTrim.split("=", 1); dNow[sName.strip().lower()] = sValue.strip()
+    for sOwned, dOwner in lsEntries:
+        if dOwner.get("kind", "") not in ("system", "reader global") or dOwner.get("disposition", "").startswith("approved"): continue
+        lsNames = dKeys.get(sOwned.lower())
+        if lsNames: lsBad.append("%s binds %s, %s's %s (%s)" % (", ".join(lsNames), sOwned, dOwner.get("owner", ""), dOwner.get("what", ""), dOwner.get("disposition", "")))
+    # A KEY JAWS OWNS EVERYWHERE IS NEVER HANDED ON BY HAND. DbDo's key map passed Alt+Control+PageUp and PageDown to
+    # DbDo with lines of its own, so JAWS lost its voice rate there; only the kit's pass-through block, written by tidy
+    # from passThrough=yes, may hand such a key on.
+    sJkm = os.path.join(sRoot, "scripts", "jaws", appName() + ".jkm")
+    if os.path.isfile(sJkm):
+        dGlobal = dict((s.lower(), d) for s, d in lsEntries if d.get("kind", "") == "reader global" and "jaws" in d.get("owner", "").lower() and d.get("passthrough", "").lower() != "yes")
+        # A SCRIPT THAT FALLS BACK TO JAWS'S OWN IS NOT A TAKING (22 November 2026). EdSharp's latex-access scripts sit
+        # on Alt+Control+PageUp and PageDown: in a math matrix they read the row or column, and everywhere else they
+        # perform JAWS's own voice-rate script, so JAWS's key still does what JAWS says. A line naming a script of the
+        # app's own whose body ends in PerformScript is logged as kept; TypeCurrentScriptKey and SilentKey, which hand
+        # the key on, still fail.
+        dWraps = {}
+        sJawsDir = os.path.dirname(sJkm)
+        for sJss in os.listdir(sJawsDir):
+            if not sJss.lower().endswith(".jss"): continue
+            for oMatch in re.finditer(r"(?ims)^\s*Script\s+(\w+)\s*\((.*?)^\s*EndScript", readText(os.path.join(sJawsDir, sJss))):
+                if re.search(r"(?i)\bPerformScript\b", oMatch.group(2)) and not re.search(r"(?i)\bTypeCurrentScriptKey\b|\bTypeKey\b", oMatch.group(2)): dWraps[oMatch.group(1).lower()] = True
+        for sLine in readText(sJkm).splitlines():
+            sTrim = sLine.strip()
+            if not sTrim or sTrim.startswith((";", "[")) or "=" not in sTrim: continue
+            sJkmKey, sScript = [s.strip() for s in sTrim.split("=", 1)]
+            if sJkmKey.lower() in dGlobal and sScript.lower() in dWraps:
+                logLine("reader keys: kept %s=%s, which falls back to JAWS's own %s" % (sJkmKey, sScript, dGlobal[sJkmKey.lower()].get("what", "")))
+                continue
+            if sJkmKey.lower() in dGlobal:
+                lsBad.append("%s.jkm hands %s to the app, taking JAWS's %s" % (appName(), sJkmKey, dGlobal[sJkmKey.lower()].get("what", "")))
+    if not lsBad: return finding("reader keys", "pass", "no key of Windows's or a reader's own is bound")
+    for sBad in lsBad: logLine("reader keys: " + sBad)
+    return finding("reader keys", "fail", "; ".join(lsBad))
+
+
+def checkLbcMessages():
+    """EVERY DIALOG ANSWERS SHIFT+F1 AND CONTROL+SLASH (1.258.0, 18 November 2026, the author's ruling: "Shift+F1 and
+    Control+Slash should work in every dialog"). A Windows message box answers neither, and six launch apps showed
+    forty-four of them -- sign-in pauses, "Create it?", errors. An app's own code asks through LbcMessage.show (C#) or
+    lbcnet.message (Python), which take MessageBox.Show's own arguments, or through LaunchDialog.confirmOutput and
+    LbcMessage.showOnTop; the kit's LbcMessage.native is the one sanctioned Windows box, for FileDir's Yes and No."""
+    lsHits = []
+    for sPath in sourceFiles():
+        if not sPath.lower().endswith((".cs", ".py")) or os.path.basename(sPath).lower() == "lbc.cs": continue
+        if os.path.dirname(os.path.abspath(sPath)) != os.path.abspath(sRoot): continue
+        for iLine, sLine in enumerate(readText(sPath).splitlines(), 1):
+            sCode = sLine.strip()
+            if sCode.startswith(("//", "#", "*")): continue
+            if re.search(r"(?<![\w.])MessageBox\.Show\s*\(", sCode): lsHits.append("%s line %d" % (os.path.basename(sPath), iLine))
+    if not lsHits:
+        return finding("Lbc messages", "pass", "every message is an Lbc dialog, so Shift+F1 and Control+Slash work in it")
+    for sHit in lsHits: logLine("Lbc messages: a Windows message box at " + sHit)
+    return finding("Lbc messages", "fail", "%d Windows message box%s, which answer neither Shift+F1 nor Control+Slash; use LbcMessage.show: %s"
+                   % (len(lsHits), "" if len(lsHits) == 1 else "es", "; ".join(lsHits[:8])))
+
+
+def isConsoleProject():
+    """A command-line program, with no window of its own (kit 1.310.0): its build makes it with PyInstaller's --console,
+    or its built program says so in its header. The dialog keys and screen reader scripts of a windowed app do not
+    apply to it."""
+    sBuild = readText(os.path.join(sRoot, "build.cmd"))
+    if re.search(r'(?mi)^set "pyiMode=--console"', sBuild): return True
+    # THE APP'S OWN PROGRAM, NOT THE FIRST ONE FOUND (kit 1.318.0, 29 November 2026): DbDo's exec folder also holds its
+    # command-line helpers 2db32.exe and 2db64.exe, which sort first, so DbDo was taken for a command-line program and its
+    # dialog help keys were passed over. exec\<project>.exe is asked first; any other program only when it is missing.
+    sOwn = os.path.join(sRoot, "exec", os.path.basename(os.path.normpath(sRoot)) + ".exe")
+    lsExe = [sOwn] if os.path.isfile(sOwn) else [s for s in glob.glob(os.path.join(sRoot, "exec", "*.exe")) if not s.lower().endswith("_setup.exe")]
+    try: return bool(lsExe) and not isWindowed(lsExe[0])
+    except Exception: return False
+
+
+def checkHelpKeysDocumented():
+    """THE DIALOG HELP KEYS, IN THE SUITE'S WORDS, IN EVERY HOTKEYS PAGE (1.258.0, 18 November 2026). FileDir, DbDo and
+    EdSharp list What This Does (Shift+F1), Where Am I (Control+Slash) and Elevate Version (F11); the six launch apps
+    called the first "Say the focus tip", "the tip for the field with the focus" or "read the tip for this field", called
+    F11 "Check for a newer version", and did not list Control+Slash at all. An app whose help\\Hotkeys.md exists names
+    each command with its key, within a few lines of each other, as the suite's pages do."""
+    sPage = os.path.join(sRoot, "help", "Hotkeys.md")
+    if not os.path.isfile(sPage): return finding("help keys", "skip", "no help\\Hotkeys.md")
+    if isConsoleProject(): return finding("help keys", "skip", "a command-line program has no dialogs, so no dialog help keys")
+    lsLines = readText(sPage).splitlines()
+    lsMissing = []
+    for sName, sKey in (("Elevate Version", "F11"), ("What This Does", "Shift+F1"), ("Where Am I", "Control+Slash")):
+        bFound = False
+        for iAt, sLine in enumerate(lsLines):
+            if sName in sLine and any(re.search(r"(?<![\w+])" + re.escape(sKey) + r"(?![\w+])", s) for s in lsLines[max(0, iAt - 2):iAt + 3]): bFound = True; break
+        if not bFound: lsMissing.append("%s (%s)" % (sName, sKey))
+    if not lsMissing: return finding("help keys", "pass", "Hotkeys.md names Elevate Version, What This Does and Where Am I with their keys")
+    return finding("help keys", "fail", "help\\Hotkeys.md does not name " + ", ".join(lsMissing) + " in the suite's words")
+
+
 def checkConversions():
     """ONE COPY OF EVERY CONVERSION (1.74.0): an app converts files only through the kit's Conversion.
 
@@ -1098,7 +1410,10 @@ def checkConversions():
         oMatch = re.search(r"(?im)^\s*conversionsMoved\s*=\s*(.*)$", readText(sManifest))
         if oMatch: lsMoved = [s.strip().lower() for s in oMatch.group(1).split(",") if s.strip()]
     lsPatterns = [(r"pandoc\.exe", "its own Pandoc finder"), (r"2htm\.exe", "a 2htm call"),
-                  (r"\"(Word|Excel|PowerPoint)\.Application\"", "an Office COM object"), (r"pymupdf4llm", "its own PDF reader")]
+                  (r"\"(Word|Excel|PowerPoint)\.Application\"", "an Office COM object"), (r"pymupdf4llm", "its own PDF reader"),
+                  # ONLY VALID CONVERSIONS (1.220.0, the author's ruling of 12 November 2026): a picker of target formats
+                  # lists what the chosen sources can become -- Conversion.targetsForPaths -- never every format.
+                  (r"\ballTargets\s*\(", "a target list of every format; offer only what the sources can become, by Conversion.targetsForPaths")]
     lsHits = []
     for sPath in sourceFiles():
         if not sPath.lower().endswith(".cs"): continue
@@ -1289,7 +1604,7 @@ def checkInstallerNames():
     try:
         import kind
         sKit = kind.findKit([sRoot])
-        sComponents = os.path.join(sKit, "Templates", "HomerComponents.iss") if sKit else ""
+        sComponents = os.path.join(sKit, "templates", "HomerComponents.iss") if sKit else ""
         if not os.path.isfile(sComponents): return finding("installer", "skip", "the kit's HomerComponents.iss was not found")
         lsClash = kind.issFunctionClashes(sAppText, readText(sComponents))
     except Exception as oError:
@@ -1448,7 +1763,7 @@ def checkIssComments():
 
 
 # THE HOMER INSTALLER PATTERN, CHECKED (1.65.21, 10 October 2026). Every installer was meant to share one Finish
-# page -- each component's verb (Install, Update, Reinstall) and tick decided by the kit, so pressing Enter installs
+# page -- each component's verb (Install, Update, Reinstall) and mark decided by the kit, so pressing Enter installs
 # what is missing, updates what is stale and starts the app -- and to reuse the folder of an earlier install. The
 # rule lived only in the homer-installer skill, and DbDo, EdSharp and HomerView kept code of their own: DbDo's JAWS
 # box said Update on every new version though its scripts had not changed, and EdSharp asked for the folder again on
@@ -1490,7 +1805,58 @@ def installerFindings(sText):
         mRunAll = re.search(r"(?ms)^\[Run\]\s*\n(.*?)(?=^\[[A-Za-z]+\]\s*$)", s)
         if not mRunAll or sScript not in mRunAll.group(1): lBad.append("never runs %s, the script whose state decides its screen reader boxes" % sScript)
         if re.search(r"(?i)\b(jaws)\b", s) and not re.search(r"(?i)Check:\s*(?:homerFinishRuns\s+and\s+)?isInstallJaws", s): lBad.append("offers no Install box for the JAWS scripts")
+    # EVERY VERB BEFORE THE CHECKBOXES (22 November 2026, a long-standing rule Jamal restated): what is installed is asked
+    # in CurStepChanged(ssPostInstall), through the kit's homerProbeAll, so the finish page appears with each Install,
+    # Update or Reinstall already known and nothing is checked after it.
+    if re.search(r'(?mi)^\s*#include\b.*HomerComponents\.iss', s) and not re.search(r"(?i)\bhomerProbeAll\s*\(", s):
+        lBad.append("never calls homerProbeAll in CurStepChanged(ssPostInstall), so its components are first asked while the finish page is being drawn")
+    # CHECKED IN ALPHABETICAL ORDER (22 November 2026, Jamal's ruling): the kit's homerProbeAll sorts what it asks; an
+    # installer that speaks its own "Checking ..." lines must say them in lowercase alphabetical order too, a leading
+    # "the" set aside, so how far the names have got through the alphabet says how far the checking has got.
+    lsSaid = [m.group(1) for m in re.finditer(r"homerSay\('Checking ([^']+)'", s)]
+    lsKeys = [re.sub(r"^the\s+", "", x.lower()) for x in lsSaid if not x.lower().startswith("which ")]
+    if lsKeys != sorted(lsKeys):
+        lBad.append("says its own Checking lines out of alphabetical order: " + ", ".join(lsKeys))
+    # FINISH-PAGE BOXES IN ALPHABETICAL ORDER TOO (22 November 2026). The order rule was in every installer's comments,
+    # but nothing checked it: FileDir listed Whisper between ffmpeg and ImageMagick, so its boxes and its installs after
+    # Finish said Whisper before PDF tools, and DbDo listed the NVDA add-on before mpv. Within each group of [Run]
+    # entries (Install, Update, Reinstall), the boxes named by {code:labelX} or {code:descX} must be in lowercase
+    # alphabetical order; an AI model, whose name varies, is left out.
+    # PDF TOOLS ARE A PYTHON PACKAGE (22 November 2026): FileDir still registered them under winget's Python 3.13, as
+    # HomerDev did before 3 November, so its box offered an Update that installPdfTools could never make.
+    if re.search(r"homerAdd\(\s*'PDF tools'\s*,\s*'(?!pip:)", s):
+        lBad.append("registers PDF tools under a winget id instead of pip:pymupdf4llm, so its box compares Python's versions")
+    mRunBoxes = re.search(r"(?ms)^\[Run\]\s*\n(.*?)(?=^\[[A-Za-z]+\]\s*$)", s)
+    if mRunBoxes:
+        lsGroups = [[]]
+        for sRunLine in mRunBoxes.group(1).splitlines():
+            if re.match(r"\s*;\s*-{3,}", sRunLine): lsGroups.append([]); continue
+            mLabel = re.search(r"\{code:(?:label|desc)(\w+)\}", sRunLine)
+            if mLabel and "model" not in mLabel.group(1).lower(): lsGroups[-1].append(mLabel.group(1).lower())
+        for lsGroup in lsGroups:
+            if lsGroup != sorted(lsGroup):
+                lBad.append("lists its finish-page boxes out of alphabetical order: " + ", ".join(lsGroup))
+                break
     return lBad
+
+def checkVersionInTitle():
+    """NO VERSION IN A WINDOW'S TITLE (22 November 2026, a Homer guideline at Jamal's request). A screen reader says
+    the title every time the window or dialog gains the focus, and a version number there is noise to the person
+    using the program. The version belongs in the documents, the help screen (F1, About) and Elevate Version (F11).
+    This fails a C# line that puts a version into a form's Text or an Lbc dialog's title."""
+    oTitle = re.compile(r"(?:\bnew\s+LbcDialog\s*\(|\b(?:this|form|frame|dlg\.form)\.Text\s*=|^\s*Text\s*=)[^;\n]*\b(?:BuildVersion\.Version|sVersion|ProductVersion|Application\.ProductVersion|sAppVersion)\b", re.M)
+    lsBad = []
+    for sPath in sourceFiles():
+        if not sPath.lower().endswith(".cs"): continue
+        sText = readText(sPath)
+        for oMatch in oTitle.finditer(sText):
+            lsBad.append("%s line %d" % (os.path.relpath(sPath, sRoot), sText.count("\n", 0, oMatch.start()) + 1))
+    for s in lsBad: logLine("VERSION IN TITLE: " + s)
+    if lsBad:
+        return finding("version in title", "fail", "%d window or dialog title%s name the version, which the reader repeats as noise; put it in the help and About instead: %s"
+                       % (len(lsBad), "" if len(lsBad) == 1 else "s", ", ".join(lsBad[:6])))
+    return finding("version in title", "pass", "no window or dialog title names the version")
+
 
 def checkInstaller():
     """The Homer installer pattern: the kit's HomerComponents.iss, its screen reader functions and script, and a
@@ -1675,6 +2041,512 @@ def checkSmoke(bBuild):
     return finding("smoke", "fail", "%s --help returned %d" % (sExe, iCode))
 
 
+def checkAccessibility(bScan):
+    """ACCESSIBILITY SCAN (5 November 2026): a windowed program is started, its window scanned with Axe.Windows --
+    the rule engine of Accessibility Insights for Windows -- and closed by WM_CLOSE, nothing pressed. The verdict is a
+    warning at most, never a failure: a finding is a question to review, and the report says what to check first --
+    above all, never an accessible name where a label before the control, its own caption, or the window title
+    already names it, which the reader would then say twice. Findings reviewed and accepted go in a11yAccepted.txt."""
+    # AT EVERY PUSH, SAID ALOUD (5 November 2026, night). It had opened DbDo silently for a minute, through a
+    # command-line tool that scans a whole program; the kit's axeWindow now scans the main window by its handle, says
+    # why the program opens and how the scan goes every 10 seconds, and gives up after two minutes, saying so.
+    if not bScan:
+        return finding("accessibility", "skip", "--noscan was given")
+    if os.name != "nt":
+        return finding("accessibility", "skip", "scans need Windows")
+    lsExe = [s for s in glob.glob(os.path.join(sRoot, "exec", "*.exe")) + glob.glob(os.path.join(sRoot, "*.exe"))
+             if not s.lower().endswith("_setup.exe")]
+    sApp = appName()
+    lsOwn = [s for s in lsExe if os.path.splitext(os.path.basename(s))[0].lower() == sApp.lower()]
+    lsExe = lsOwn or lsExe
+    if not lsExe or not isWindowed(lsExe[0]):
+        return finding("accessibility", "skip", "no windowed program here to scan")
+    oAxe = None
+    sKit = ""
+    try:
+        import kind
+        sKit = kind.findKit([sRoot]) or ""
+    except Exception:
+        sKit = ""
+    # THE KIT'S COPY FIRST, AND SAID WHICH (9 November 2026). An app's own scripts folder came first, so an old
+    # axeWindow.py left there outranked the kit's: DbDo's main window kept the fingerprint and the 5-minute rescans the
+    # kit had fixed. The kit's copy wins now, and the log names the file that ran.
+    for sFolder in (os.path.join(sKit, "scripts") if sKit else "", os.path.dirname(os.path.abspath(__file__))):
+        if sFolder and os.path.isfile(os.path.join(sFolder, "axeWindow.py")) and os.path.isfile(os.path.join(sFolder, "axeScan.py")):
+            if sFolder in sys.path: sys.path.remove(sFolder)
+            sys.path.insert(0, sFolder)
+            import importlib
+            if "axeWindow" in sys.modules: del sys.modules["axeWindow"]
+            oAxe = importlib.import_module("axeWindow")
+            logLine("accessibility: axeWindow from " + os.path.abspath(getattr(oAxe, "__file__", "?")))
+            break
+    if oAxe is None:
+        return finding("accessibility", "skip", "the kit's axeWindow.py was not found")
+    oAxe.useLog(logLine)
+    try:
+        sVerdict, sEvidence, sReport = oAxe.scanProgramWindow(os.path.abspath(lsExe[0]), sRoot, sApp, os.path.join(sRoot, "logs"))
+    except Exception as oError:
+        logLine("accessibility scan: " + traceback.format_exc())
+        return finding("accessibility", "skip", "the scan could not run: %s" % oError)
+    return finding("accessibility", sVerdict, sEvidence)
+
+
+def checkMenuLetters():
+    """HOMER'S LETTER RULES IN EVERY APP (10 November 2026, strengthened the same day after a walk of DbDo's menus).
+    Reads each app's menu items as the app writes them -- DbDo's addItem, EdSharp's CreateMenuItem, FileDir's
+    menu_Helper -- with the menu each is added to, and checks five rules:
+      1. no two items in one menu share an access letter;
+      2. an access letter starts a word of the item's name, never sits inside one;
+      3. an item whose key is a letter has that letter as its access letter, if it has one -- Shift or not;
+      4. an item whose key is a function key, an arrow or a symbol has no access letter;
+      5. a key's letter starts a word of the item's name;
+      6. a caption marks at most one access letter.
+    Standing exceptions, as in DbDo's audit: X for the "ex" sound, V for "voke", Z for a toggle or status; Windows' own
+    keys -- Control+X, C and V, Control+Z and Y -- and the keys built on them; a letter a command family shares, as
+    Proper Case keeps Upper Case's U; and Shift, which keeps a command's letter for rule 5. A failure, so a break
+    stops the release; each is logged."""
+    global lMenuItemsRead, lMenuNamePairs
+    lItems = []   # (sMenu, sCaption, sKeys)
+    setSubmenus = set()   # captions of submenus and menus, which are not commands (for checkMenuNames)
+    lMenuNamePairs = []   # (sCaption, sCommand) of each DbDo addItem, for checkMenuNames
+    try:
+        import menuCode
+    except ImportError:
+        menuCode = None
+        logLine("menu letters: the kit's menuCode.py was not found, so dead branches and hidden items are read too")
+    for sPath in glob.glob(os.path.join(sRoot, "*.cs")):
+        sText = readText(sPath)
+        sCode = "\n".join(s for s in sText.splitlines() if not s.lstrip().startswith("//"))
+        # THE CODE THAT RUNS (3 December 2026): a branch a constant turns off, and an item made invisible, are left out;
+        # DbDo's dead Hear Text branch put Read Headed in its Say menu twice.
+        if menuCode: sCode = menuCode.liveCode(sCode)
+        for oMatch in re.finditer(r'addItem\((mi[A-Za-z]+),\s*"([^"]*)",\s*"([^"]*)",\s*([^,]+?),', sCode):
+            if menuCode and menuCode.hidden(sCode[oMatch.end():oMatch.end() + 400]): continue
+            sMenu, sCaption, sCommand, sKeys = oMatch.groups()
+            lItems.append((sMenu, sCaption, sKeys.replace("Keys.", "").replace(" | ", "+").replace("|", "+").strip()))
+            lMenuNamePairs.append((sCaption, sCommand))
+        dParent = {}
+        for sParent, sList in re.findall(r'(\w+)\.DropDownItems\.AddRange\(new ToolStripItem\[\]\s*\{([^}]*)\}', sCode):
+            for sChild in re.findall(r"\w+", sList): dParent[sChild] = sParent
+        for sParent, sChild in re.findall(r'(\w+)\.DropDownItems\.Add\((\w+)\)', sCode): dParent[sChild] = sParent
+        for sVar, sCaption, sKeys in re.findall(r'(\w+)\s*=\s*(?:CreateMenuItem|menu_Helper)\("([^"]*)",\s*"([^"]*)"', sCode):
+            lItems.append((dParent.get(sVar, ""), sCaption, sKeys))
+        # SUBMENUS AND MENUS TOO (10 November 2026): a submenu's own caption -- DbDo's Say, Tools and Bulk Marking, made
+        # with new ToolStripMenuItem("...") -- and each menu on the menu bar share letters with the items beside them,
+        # and were not counted: Query's Say and Show Schema both had S. They carry no key.
+        for sParent, sList in re.findall(r'(\w+)\.Items\.AddRange\(new ToolStrip(?:Menu)?Item\[\]\s*\{([^}]*)\}', sCode):
+            for sChild in re.findall(r"\w+", sList): dParent.setdefault(sChild, "menu bar")
+        for sParent, sList in re.findall(r'(\w+)\.DropDownItems\.AddRange\(new ToolStripMenuItem\[\]\s*\{([^}]*)\}', sCode):
+            for sChild in re.findall(r"\w+", sList): dParent[sChild] = sParent
+        for sVar, sCaption in re.findall(r'(\w+)\s*=\s*(?:new\s+\w*MenuItem|CreateMenu|menu_Helper|addMenu)\("([^"]*)"\)', sCode):
+            setSubmenus.add(sCaption.replace("&", "").replace("...", "").strip())
+            lItems.append((dParent.get(sVar, "menu bar" if re.match(r"^&?[A-Za-z]+$", sCaption) and sVar in re.findall(r"\w+", " ".join(re.findall(r"Items\.AddRange\([^)]*\)", sCode))) else ""), sCaption, ""))
+        for sVar, sCaption in re.findall(r'(mi[A-Za-z]+)\s*=\s*addMenu\("([^"]*)"\)', sCode):
+            lItems.append(("menu bar", sCaption, ""))
+    lMenuItemsRead = [(sMenu, sCaption, sKeys, sCaption.replace("&", "").replace("...", "").strip() in setSubmenus) for sMenu, sCaption, sKeys in lItems]
+    if not lItems:
+        return finding("menu letters", "skip", "no menu items found in the app's code")
+    setWindows = {"X", "C", "V", "Z", "Y"}
+    def mainKey(sKeys):
+        lParts = [s for s in re.split(r"\+", sKeys.split(" or ")[0].strip()) if s]
+        lMain = [s for s in lParts if s not in ("Alt", "Control", "Shift", "Ctrl")]
+        return lMain[-1] if lMain else ""
+    def keyLetter(sKeys):
+        sMain = mainKey(sKeys)
+        return sMain.upper() if len(sMain) == 1 and sMain.isalpha() else ""
+    def symbolKey(sKeys):
+        sMain = mainKey(sKeys)
+        return sMain != "" and sMain != "None" and not (len(sMain) == 1 and sMain.isalnum()) and not re.match(r"^D\d$", sMain)
+    def exempt(sLetter, sPlain):
+        if sLetter == "X" and re.search(r"ex", sPlain, re.I): return True
+        if sLetter == "V" and re.search(r"voke", sPlain, re.I): return True
+        if sLetter == "Z" and re.search(r"toggle|status", sPlain, re.I): return True
+        if sLetter in setWindows and re.search(r"cut|copy|paste|undo|redo|repeat", sPlain, re.I): return True
+        return False
+    lFacts = []
+    for sMenu, sCaption, sKeys in lItems:
+        sPlain = sCaption.replace("&", "").replace("...", "").strip()
+        lFacts.append((sPlain, keyLetter(sKeys), set(s.lower() for s in re.findall(r"[A-Za-z][A-Za-z0-9']*", sPlain))))
+    def family(sLetter, sPlain):
+        setWords = set(s.lower() for s in re.findall(r"[A-Za-z][A-Za-z0-9']*", sPlain))
+        for sOther, sOtherLetter, setOther in lFacts:
+            if sOther == sPlain or sOtherLetter != sLetter: continue
+            if sLetter.lower() in [s[0] for s in setOther] and setWords & setOther: return True
+        return False
+    lBreaks = []
+    dByMenu = {}
+    for sMenu, sCaption, sKeys in lItems:
+        sPlain = sCaption.replace("&", "").replace("...", "").strip()
+        lInitials = [s[0].upper() for s in re.findall(r"[A-Za-z][A-Za-z0-9']*", sPlain)]
+        sHot = keyLetter(sKeys)
+        oAmp = re.search(r"&([^&])", sCaption)
+        if len(re.findall(r"&[^&]", sCaption.replace("&&", ""))) > 1:
+            lBreaks.append("%s: more than one access letter is marked in its caption" % sPlain)
+        if oAmp:
+            sAmp = oAmp.group(1).upper()
+            if sMenu: dByMenu.setdefault(sMenu, []).append((sAmp, sPlain))
+            iAt = sCaption.index("&")
+            if iAt > 0 and sCaption[iAt - 1].isalnum() and not exempt(sAmp, sPlain):
+                lBreaks.append("%s: access letter %s is inside a word" % (sPlain, sAmp))
+            if sHot and sAmp != sHot and not exempt(sHot, sPlain):
+                lBreaks.append("%s: access letter %s, but its key %s has the letter %s" % (sPlain, sAmp, sKeys, sHot))
+            if symbolKey(sKeys):
+                lBreaks.append("%s: key %s is not a letter, so the item takes no access letter, but it has %s" % (sPlain, sKeys, sAmp))
+        if sHot and sHot not in lInitials and not exempt(sHot, sPlain) and "Shift" not in sKeys and not family(sHot, sPlain):
+            lBreaks.append("%s: key %s, and %s starts none of its words" % (sPlain, sKeys, sHot))
+    for sMenu, lLetters in sorted(dByMenu.items()):
+        dSeen = {}
+        for sAmp, sPlain in lLetters: dSeen.setdefault(sAmp, []).append(sPlain)
+        for sAmp, lNames in sorted(dSeen.items()):
+            if len(lNames) > 1: lBreaks.append("%s menu: access letter %s is shared by %s" % (sMenu, sAmp, "; ".join(lNames)))
+    for sBreak in lBreaks: logLine("MENU LETTER: " + sBreak)
+    if lBreaks:
+        # A GATE, NOT A WARNING (10 November 2026): Jamal heard shared letters and a letter that was not its key's in a
+        # walk of DbDo's menus, and a warning had let them through; every app passes, so a break now stops the release.
+        return finding("menu letters", "fail", "%d break(s) of Homer's letter rules among %d menu items; each is in the log" % (len(lBreaks), len(lItems)))
+    return finding("menu letters", "pass", "%d menu items: no letter shared in a menu, each letter starts a word and matches its key, none on a function or symbol key" % len(lItems))
+
+
+lMenuItemsRead = []
+lMenuNamePairs = []
+
+def checkMenuNames():
+    """HOMER'S NAME RULES FOR MENU ITEMS (3 December 2026), on the items checkMenuLetters read. Jamal heard "Jump" in a
+    walk of DbDo's menus and asked that every command's name have at least two words, and that a menu, the Alternate
+    Menu, Control+F1 and the hotkey list use the same name. Four rules:
+      1. no two items of one menu share a name (fails the release);
+      2. a menu item's caption, without its & and "...", is its command's name, which the other lists use (fails);
+      3. a command's name has at least two words -- a submenu's caption and the Help menu's documents are not commands,
+         and Windows' own one-word commands, New, Open, Save, Copy and the rest, keep their names (a warning: EdSharp and
+         FileDir have older one-word names, each named in the log, to rename in their turn);
+      4. an ellipsis means the command needs more from the person before it acts, as Microsoft's guidelines say, so
+         About, Help, Options, Properties and Settings, which only show a window, take none (a warning)."""
+    try:
+        import menuCode
+    except ImportError:
+        return finding("menu names", "skip", "the kit's menuCode.py was not found")
+    if not lMenuItemsRead:
+        return finding("menu names", "skip", "no menu items were read")
+    lBreaks, lWarnings = [], []
+    dByMenu = {}
+    for sMenu, sCaption, sKeys, bSubmenu in lMenuItemsRead:
+        sPlain = sCaption.replace("&", "").replace("...", "").strip()
+        if sMenu and sMenu != "menu bar": dByMenu.setdefault(sMenu, []).append(sPlain)
+        if not bSubmenu and sMenu != "menu bar" and menuCode.oneWord(sPlain):
+            lWarnings.append("%s is one word; a command's name has at least two" % sPlain)
+        if sCaption.rstrip().endswith("...") and re.search(r"(^About\b|\bHelp$|\bOptions$|\bProperties$|\bSettings$)", sPlain):
+            lWarnings.append("%s has an ellipsis, but it only shows a window" % sPlain)
+    for sMenu, lNames in sorted(dByMenu.items()):
+        dSeen = {}
+        for sName in lNames: dSeen.setdefault(sName.lower(), []).append(sName)
+        for sKey, lSame in sorted(dSeen.items()):
+            if len(lSame) > 1: lBreaks.append("%s menu: %s appears %d times" % (sMenu, lSame[0], len(lSame)))
+    for sCaption, sCommand in lMenuNamePairs:
+        sPlain = sCaption.replace("&", "").replace("...", "").strip()
+        if sPlain != sCommand: lBreaks.append("the menu says %s, but the command is named %s" % (sPlain, sCommand))
+    for sLine in lBreaks: logLine("MENU NAME: " + sLine)
+    for sLine in lWarnings: logLine("MENU NAME (warning): " + sLine)
+    if lBreaks:
+        return finding("menu names", "fail", "%d break(s) of Homer's name rules; each is in the log" % len(lBreaks))
+    if lWarnings:
+        return finding("menu names", "warn", "%d name(s) to look at -- one word, or an ellipsis on a command that only shows a window; each is in the log" % len(lWarnings))
+    return finding("menu names", "pass", "%d menu items: no name twice in a menu, every caption its command's name, every command two words or more" % len(lMenuItemsRead))
+
+
+def checkDescriptions():
+    """ONE VOICE IN EVERY DESCRIPTION (17 November 2026). The Key Describer, the Alternate Menu and Hotkeys.md read
+    each command's description aloud, so the suite words them alike: an instruction that begins with its verb ("Say
+    the current item's name"), with "the" before "current", no slash for "or", no exclamation mark, and short enough to
+    hear in one breath. Jamal heard "Say date and time of current item" beside "Say the current item's size", and
+    HomerView's "Says ..." beside every other app's "Say ...". This reads the app's key file and warns, never fails:
+    a description is a judgment, and the log names each line to look at."""
+    sApp = os.path.basename(os.path.normpath(sRoot))
+    sKeyFile = os.path.join(sRoot, "configs", sApp + ".inix")
+    if not (os.path.isfile(sKeyFile) and re.search(r"(?mi)^\[hotkeys\]", readText(sKeyFile))):
+        sKeyFile = os.path.join(sRoot, "configs", "Hotkeys.inix")
+    if not os.path.isfile(sKeyFile):
+        return finding("command descriptions", "skip", "no key file in configs")
+    # Verbs that end in s and are still instructions.
+    setPlainS = set(["access", "address", "bypass", "cross", "dismiss", "focus", "pass", "press", "process", "toggle"])
+    lsNotes, sSection, bFence = [], "", False
+    for sLine in readText(sKeyFile).splitlines():
+        sTrim = sLine.strip()
+        if bFence:
+            if sTrim == "`": bFence = False
+            continue
+        if not sTrim or sTrim.startswith(";"): continue
+        if sTrim.startswith("["): sSection = sTrim.lower(); continue
+        if sSection != "[hotkeys]" or "=" not in sTrim: continue
+        if sTrim.endswith("=`"): bFence = True; continue
+        sName, sRest = [x.strip() for x in sTrim.split("=", 1)]
+        oMatch = re.match(r"^((?:[^,]|,(?=\s*or\s))*)(?:,\s*(.*))?$", sRest)
+        sText = (oMatch.group(2) or "").strip() if oMatch else ""
+        if not sText: continue
+        sFirst = sText.split(" ")[0].strip(",.")
+        lsWhy = []
+        if sFirst[:1].islower() and not sFirst.lower().startswith("through"): lsWhy.append("begins in lower case")
+        if sFirst.endswith("s") and sFirst.lower() not in setPlainS and len(sFirst) > 3: lsWhy.append("begins %s, not the verb as an instruction" % sFirst)
+        if re.search(r"\b(of|to|in|on|from) current\b", sText): lsWhy.append("says \"current\" without \"the\"")
+        if re.search(r"\w/\w", sText) and "://" not in sText: lsWhy.append("uses a slash for \"or\"")
+        if "!" in sText: lsWhy.append("has an exclamation mark")
+        if len(sText) > 160: lsWhy.append("is %d characters, long to hear" % len(sText))
+        if lsWhy: lsNotes.append("%s: %s -- %s" % (sName, sText[:90], "; ".join(lsWhy)))
+    for sNote in lsNotes: logLine("DESCRIPTION: " + sNote)
+    if lsNotes:
+        return finding("command descriptions", "warn", "%d description%s not worded as the suite words them; each is in the log" % (len(lsNotes), "" if len(lsNotes) == 1 else "s"))
+    return finding("command descriptions", "pass", "every description begins with its verb, as the suite's do")
+
+
+def checkMarkedWord():
+    """MARKED, NOT TICKED (11 November 2026, and again 17 November 2026). Homer says a checkbox is "marked", as records
+    and files are marked, never "ticked"; the rule was set on 11 November and some two hundred "tick" words were still
+    in installers, guides, tutorials and messages six days later. This reads the project's installer, ReadMe and the
+    other standard documents at the top, help pages (History, a record of what was, aside), configs and scripts, and
+    fails on any "tick", "ticked" or "untick" as a word; a timer's Tick event and DateTime's Ticks are code, not words, and are not counted."""
+    # ONLY WHAT THE PROJECT PUBLISHES (17 November 2026, evening). The first version read every file in the folder and
+    # stopped DbDo's, EdSharp's and FileDir's pushes over files git does not hold: DbDo's own notes in help\self.md, and
+    # stray older copies of summarizeSetup.ps1 and Developer.md at the top of EdSharp and FileDir, which tidy files away.
+    # Words a person reads in the program, its installer or its pages are in git; so the check reads what git tracks,
+    # and the folder only when there is no repository.
+    oWord = re.compile(r"(?<![\w.$])(un)?tick(s|ed|ing)?(?!\w)", re.I)
+    lsFound, lsPaths = [], []
+    try:
+        oGit = subprocess.run(["git", "-C", sRoot, "ls-files"], capture_output=True, text=True, timeout=60)
+        if oGit.returncode == 0: lsPaths = [os.path.join(sRoot, s) for s in oGit.stdout.splitlines() if s.strip()]
+    except Exception as oError:
+        logLine("marked, not ticked: git ls-files did not run (%s); reading the folder" % oError)
+    if not lsPaths:
+        for sDir, lsDirs, lsFiles in os.walk(sRoot):
+            lsDirs[:] = [s for s in lsDirs if s.lower() not in ("logs", ".git", "exec", "results", "work", "notes", "__pycache__", "bin", "obj")]
+            lsPaths += [os.path.join(sDir, s) for s in lsFiles]
+    # THE PROJECT'S OWN WORDS, AS THE RULE SAYS (kit 1.310.0): the installer, the standard documents at the top (ReadMe,
+    # License and the like), and help, configs and scripts. Every tracked .md anywhere was read, so wcag_in_a_book, a
+    # program that writes a book of the W3C's guidelines, failed on the W3C's own "tick a checkbox" in the book it makes.
+    import kind as kindModule
+    lsStandardStems = set(kindModule.lsStandardDocs)
+    def isOwnWords(sPath):
+        sRelative = os.path.relpath(sPath, sRoot).replace(os.sep, "/")
+        sTop = sRelative.split("/")[0].lower()
+        if "/" not in sRelative: return sRelative.lower().endswith(".iss") or os.path.splitext(sRelative)[0].lower() in lsStandardStems or sRelative.lower().endswith((".cmd", ".ps1"))
+        return sTop in ("help", "configs", "scripts")
+    for sPath in lsPaths:
+        sFile = os.path.basename(sPath)
+        if sFile.lower() in ("history.md", "tutorialfeed.xml") or not sFile.lower().endswith((".iss", ".md", ".inix", ".cmd", ".ps1")): continue
+        if not isOwnWords(sPath): continue
+        if not os.path.isfile(sPath): continue
+        for iLine, sLine in enumerate(readText(sPath).splitlines(), 1):
+            if oWord.search(sLine): lsFound.append("%s:%d: %s" % (os.path.relpath(sPath, sRoot), iLine, sLine.strip()[:100]))
+    for sNote in lsFound: logLine("TICK: " + sNote)
+    if lsFound:
+        return finding("marked, not ticked", "fail", "%d line%s say tick where Homer says mark; each is in the log" % (len(lsFound), "" if len(lsFound) == 1 else "s"))
+    return finding("marked, not ticked", "pass", "checkboxes are marked, never ticked, in the installer and the guides")
+
+
+def checkSuiteCommands():
+    """THE HOMER SUITE SPEAKS WITH ONE VOICE (10 November 2026). A command DbDo, EdSharp and FileDir share has one name,
+    one suite key and one sentence, word for word but for the app's own words, as HomerDev\\data\\SuiteCatalog.inix
+    keeps them. This reads the app's key file -- configs\\<App>.inix's [Hotkeys], else configs\\Hotkeys.inix -- and fails
+    when a shared command lacks its suite key or says a different sentence. A command the catalog does not list is
+    the app's own, and is not judged here."""
+    # THE KIT AS THE OTHER CHECKS FIND IT (10 November 2026): kind is imported here, and findKit takes the folders to
+    # look from; the first version called a kind never imported, with the wrong argument, and stopped every release.
+    try:
+        import kind
+        sKit = kind.findKit([sRoot]) or ""
+    except Exception as exceptionError:
+        logLine("suite commands: the kit could not be found: %s" % exceptionError)
+        sKit = ""
+    sCatalog = os.path.join(sKit or "", "data", "SuiteCatalog.inix")
+    if not sKit or not os.path.isfile(sCatalog):
+        return finding("suite commands", "skip", "no SuiteCatalog.inix in the kit")
+    sApp = os.path.basename(os.path.normpath(sRoot))
+    sKeyFile = os.path.join(sRoot, "configs", sApp + ".inix")
+    if not (os.path.isfile(sKeyFile) and re.search(r"(?mi)^\[hotkeys\]", readText(sKeyFile))):
+        sKeyFile = os.path.join(sRoot, "configs", "Hotkeys.inix")
+    if not os.path.isfile(sKeyFile):
+        return finding("suite commands", "skip", "no key file in configs")
+    # THE COMPARISON LIVES IN THE KIT (1.235.0): scripts\\suiteCatalog.py, which the kit's build proves with
+    # testSuiteGate. Besides each shared command's key and sentence, it now fails a command the catalog gives this app
+    # (apps=) that the key file leaves out, and a key file naming no shared command, which used to pass as "0 shared
+    # commands" (the keyboard audit of 15 November, A2). [keys <App>] in the catalog still names a key an app keeps.
+    sKitScripts = os.path.join(sKit, "scripts")
+    if sKitScripts not in sys.path: sys.path.insert(0, sKitScripts)
+    try:
+        import suiteCatalog
+    except Exception as exceptionError:
+        return finding("suite commands", "fail", "the kit's scripts\\suiteCatalog.py could not be loaded: %s" % exceptionError)
+    lBreaks, iShared = suiteCatalog.suiteBreaks(readText(sCatalog), readText(sKeyFile), sApp)
+    for sBreak in lBreaks: logLine("SUITE: " + sBreak)
+    if lBreaks:
+        iDiffer = len(set(s.split(":", 1)[0] for s in lBreaks))   # commands, not breaks: one can differ in key and words
+        return finding("suite commands", "fail", "%d shared command%s differ from the suite's catalog or are missing; each is in the log" % (iDiffer, "" if iDiffer == 1 else "s"))
+    return finding("suite commands", "pass", "%d shared commands, each with the suite's key and sentence" % iShared)
+
+
+def checkExportedKeys():
+    """WHAT THE PROGRAM BINDS, AGAINST WHAT IT SHOWS (1.238.0, 15 November 2026, the keyboard audit's Phase 1 and A2).
+    DbDo, EdSharp and FileDir now answer "/exportkeys <file>" by writing every command and key they declare, through the
+    kit's KeyMap.exportAndExit, before any window shows or a running copy is asked. This runs the built program that
+    way and compares the file with its key file -- configs\\<App>.inix's [Hotkeys], else configs\\Hotkeys.inix -- by
+    command name: a key shown but not bound is a false alias, and a key bound but not shown is hidden.
+    A FAILURE SINCE 1.240.0. The first comparisons (15 November 2026) were read and settled: spellings brought to one,
+    commands handled outside the router named in the catalog's [handled <App>] sections, and the real findings fixed --
+    after which DbDo, EdSharp and FileDir each showed no difference. A difference now stops a push, as A2 asks. A
+    program that cannot export at all still warns, since a check that cannot run should not stop a release."""
+    sApp = os.path.basename(os.path.normpath(sRoot))
+    if not any("KeyMap.exportAndExit" in readText(sPath) for sPath in sourceFiles() if sPath.lower().endswith(".cs")):
+        return finding("exported keys", "skip", "%s does not answer /exportkeys" % sApp)
+    sExe = next((s for s in (os.path.join(sRoot, "exec", sApp + ".exe"), os.path.join(sRoot, sApp + ".exe")) if os.path.isfile(s)), "")
+    if not sExe:
+        return finding("exported keys", "warn", "%s.exe was not found to export its keys; build first" % sApp)
+    sKeyFile = os.path.join(sRoot, "configs", sApp + ".inix")
+    if not (os.path.isfile(sKeyFile) and re.search(r"(?mi)^\[hotkeys\]", readText(sKeyFile))):
+        sKeyFile = os.path.join(sRoot, "configs", "Hotkeys.inix")
+    if not os.path.isfile(sKeyFile):
+        return finding("exported keys", "skip", "no key file in configs")
+    sExport = os.path.join(sLogDir, "%s-keys-%s.inix" % (sApp, datetime.datetime.now().strftime("%Y%m%d-%H%M%S")))
+    try:
+        oRun = subprocess.run([sExe, "/exportkeys", sExport], cwd=os.path.dirname(sExe), capture_output=True, text=True, timeout=90)
+        logLine("exported keys: %s /exportkeys %s, exit %d" % (sExe, sExport, oRun.returncode))
+    except Exception as exceptionError:
+        return finding("exported keys", "warn", "%s could not export its keys: %s" % (sApp, exceptionError))
+    if oRun.returncode != 0 or not os.path.isfile(sExport):
+        return finding("exported keys", "warn", "%s did not export its keys (exit %d); its own session log says why" % (sApp, oRun.returncode))
+    try:
+        import kind
+        sKit = kind.findKit([sRoot]) or ""
+        sKitScripts = os.path.join(sKit, "scripts")
+        if sKitScripts not in sys.path: sys.path.insert(0, sKitScripts)
+        import suiteCatalog
+    except Exception as exceptionError:
+        return finding("exported keys", "warn", "the kit's scripts\\suiteCatalog.py could not be loaded: %s" % exceptionError)
+    # HANDLED ELSEWHERE (1.239.0): the catalog's [handled <App>] names commands an app runs outside the kit's router --
+    # by the item under the cursor, in a text box's own keys, or in a JAWS script -- which no export can contain.
+    sCatalog = os.path.join(sKit, "data", "SuiteCatalog.inix")
+    dHandled = suiteCatalog.readHandled(readText(sCatalog), sApp) if os.path.isfile(sCatalog) else {}
+    logLine("exported keys: %d commands handled outside the router, by the catalog" % len(dHandled))
+    lBreaks, iCompared = suiteCatalog.exportBreaks(readText(sExport), readText(sKeyFile), sApp, dHandled)
+    for sBreak in lBreaks: logLine("EXPORTED KEYS: " + sBreak)
+    if lBreaks:
+        return finding("exported keys", "fail", "%d difference%s between the keys %s binds and the keys it shows, in %d commands compared; each is in the log"
+                       % (len(lBreaks), "" if len(lBreaks) == 1 else "s", sApp, iCompared))
+    return finding("exported keys", "pass", "%d commands: every key shown is bound, and every key bound is shown" % iCompared)
+
+
+def checkKitClasses():
+    """ONE COPY OF EACH SHARED CLASS (5 November 2026). Every Homer app is to use the kit's classes, compiled from
+    C:\\HomerDev\\exec\\CSharp, not keep its own. This lists each class an app defines under a name the kit already
+    provides -- its own MdiFrame, MdiChild, Util or KeyMap beside the kit's -- so the integration still to do is named
+    at every push until none is left. A warning, not a failure: each is moved to the kit's in its own step."""
+    sKit = ""
+    try:
+        import kind
+        sKit = kind.findKit([sRoot]) or ""
+    except Exception:
+        sKit = ""
+    if not sKit or os.path.normcase(os.path.abspath(sKit)) == os.path.normcase(os.path.abspath(sRoot)):
+        return finding("kit classes", "skip", "this is the kit itself, or the kit was not found")
+    # TOP-LEVEL CLASSES ONLY (6 November 2026): DbDo's KeyBinding and Result are helpers nested inside its own classes and
+    # only share a name with the kit's; counting them overstated the work left. A class counts when it sits at the
+    # file's outermost class indentation -- column 0, or inside one namespace.
+    oClass = re.compile(r"^([ \t]*)(?:public\s+|internal\s+)?(?:static\s+|sealed\s+|abstract\s+|partial\s+)*class\s+([A-Za-z_]\w*)", re.M)
+    def topClasses(sText):
+        lFound = [(len(m.group(1).expandtabs(4)), m.group(2)) for m in oClass.finditer(sText)]
+        if not lFound: return []
+        iTop = min(i for i, _ in lFound)
+        return [sName for i, sName in lFound if i == iTop]
+    setKit = set()
+    for sPath in glob.glob(os.path.join(sKit, "exec", "CSharp", "*.cs")):
+        setKit.update(topClasses(readText(sPath)))
+    dOwn = {}
+    lKept = []
+    for sPath in glob.glob(os.path.join(sRoot, "*.cs")):
+        sText = readText(sPath)
+        for sName in topClasses(sText):
+            if sName not in setKit: continue
+            # KEPT ON PURPOSE (10 November 2026): a class whose declaration has "KEPT ON PURPOSE" in the comment just
+            # above it keeps the kit's name for a reason given there -- EdSharp's Util is the interface its scripts
+            # call -- and is reported, not warned about.
+            oDecl = re.search(r"((?:^[ \t]*//[^\n]*\n){1,6})[ \t]*(?:public\s+|internal\s+)?(?:static\s+|sealed\s+|abstract\s+|partial\s+)*class\s+" + re.escape(sName) + r"\b", sText, re.M)
+            if oDecl and "KEPT ON PURPOSE" in oDecl.group(1): lKept.append("%s (%s)" % (sName, os.path.basename(sPath))); continue
+            dOwn.setdefault(sName, os.path.basename(sPath))
+    if lKept: logLine("kit classes: kept on purpose, as their comments say: " + ", ".join(lKept))
+    if not dOwn:
+        return finding("kit classes", "pass", "no class here repeats one of the kit's %d%s" % (len(setKit), "; kept on purpose: " + ", ".join(lKept) if lKept else ""))
+    return finding("kit classes", "warn", "%d class%s here repeat%s the kit's, to move to the kit's: %s" % (
+        len(dOwn), "" if len(dOwn) == 1 else "es", "s" if len(dOwn) == 1 else "",
+        ", ".join("%s (%s)" % (k, v) for k, v in sorted(dOwn.items()))))
+
+
+def checkWalk():
+    """A WALK IS AN OCCASIONAL TEST; THE GATE SAYS WHEN ONE IS DUE (5 November 2026). recordWalk drives the app through
+    the real screen reader and writes logs\\<App>-recordWalk-<time>.md. This reads the newest: a pass when it is under
+    two weeks old and heard every expected line; a warning when it missed some, or is older; not checked when the app
+    has no walks. Nothing to remember: the gate says when to run scripts\\recordWalk."""
+    if not os.path.isdir(os.path.join(sRoot, "scripts", "walks")):
+        return finding("walk", "skip", "this app has no walks in scripts\\walks")
+    lsReports = glob.glob(os.path.join(sRoot, "logs", appName() + "-recordWalk-*.md"))
+    if not lsReports:
+        return finding("walk", "warn", "no walk has been recorded; run scripts\\recordWalk with the app installed")
+    sNewest = max(lsReports, key=os.path.getmtime)
+    nDays = (time.time() - os.path.getmtime(sNewest)) / 86400.0
+    oMatch = re.search(r"\*\*(\d+) of (\d+) expected lines heard", readText(sNewest))
+    sHeard = ("%s of %s lines heard" % (oMatch.group(1), oMatch.group(2))) if oMatch else "its count not read"
+    if oMatch and oMatch.group(1) != oMatch.group(2):
+        return finding("walk", "warn", "the newest walk, %s, %s; read it, or run scripts\\recordWalk again" % (os.path.basename(sNewest), sHeard))
+    if nDays > 14:
+        return finding("walk", "warn", "the newest walk is %d days old (%s); run scripts\\recordWalk" % (int(nDays), sHeard))
+    return finding("walk", "pass", "the newest walk, %d day%s old, %s" % (int(nDays), "" if int(nDays) == 1 else "s", sHeard))
+
+
+# THE CYCLE'S BUILD IS NOT RUN TWICE (kit 1.419.0, 7 December 2026). build_release ran the app's build, then tidy, then
+# push, whose gate is this check -- and an app's accept.inix names its build as a check ("the build runs clean against
+# the kit"), so DbDo built twice in every cycle: 8 minutes in the build step and 6 more inside push, with the same
+# files. build_release now records a pass of its build step (check --record-build), with the fingerprint of every file
+# git carries, taken just after the build. An accept check that runs the app's build is counted as passed when that
+# record holds for exactly the files present now; anything tidy or a person changed since makes the build run again, as
+# do --fresh and --build. Run on its own, push still builds, since no cycle recorded a build.
+sBuildRunPattern = r'^"?(?:\.\\)?build\.(?:cmd|bat)"?(?:\s|$)'  # the app's own build, never build_release or buildBooks
+
+
+def cycleBuildCache():
+    """The kit's fingerprint cache and the fingerprint of every carried file now, or (None, "") without the kit."""
+    try:
+        import kind
+        sKitForCache = kind.findKit([sRoot])
+        if not sKitForCache: return None, ""
+        sys.path.insert(0, os.path.join(sKitForCache, "scripts"))
+        import fingerprint
+        oCache = fingerprint.Cache(sRoot, logLine)
+        lsInputs = gitCarriedFiles(sRoot) or [sRoot]
+        return oCache, oCache.fingerprint(lsInputs, ["cycle build", platform.python_version()])
+    except Exception as oError:
+        logLine("cycle build: no fingerprint, so the build runs: %s" % oError)
+        return None, ""
+
+
+def recordCycleBuild():
+    """build_release calls this after its build step passes."""
+    oCache, sPrint = cycleBuildCache()
+    if oCache is None: return 1
+    oCache.record("cycle build", sPrint, [])
+    logLine("cycle build recorded: fingerprint %s" % sPrint[:12])
+    return 0
+
+
+def cycleBuildCurrent(sRun, bFresh):
+    """Whether an accept check running the build may count the cycle's recorded build instead."""
+    if bFresh or not re.match(sBuildRunPattern, sRun.strip(), re.I): return False
+    oCache, sPrint = cycleBuildCache()
+    if oCache is None: return False
+    bCurrent = oCache.isCurrent("cycle build", sPrint, [])
+    logLine("cycle build: %s (fingerprint %s)" % ("current, so not run again" if bCurrent else "files changed since, or no record, so it runs", sPrint[:12]))
+    return bCurrent
+
+
+bAcceptFresh = False
+
+
 def checkAccept():
     """The app's own acceptance criteria, which only the app can state."""
     sPath = os.path.join(sRoot, "accept.inix")
@@ -1708,6 +2580,10 @@ def checkAccept():
         sWants = dCheck.get("wants", "")
         if not sRun:
             logLine("ACCEPT: %s has no Run line" % sName)
+            continue
+        if not sWants and iExpect == 0 and cycleBuildCurrent(sRun, bAcceptFresh):
+            logLine("ACCEPT: %s -> reused: build_release's build passed with exactly these files: pass" % sName)
+            iPassed += 1
             continue
         iCode, sOut = runCommand([], sShell=sRun)
         bOk = (iCode == iExpect) and (sWants == "" or sWants in sOut)
@@ -1790,11 +2666,17 @@ def main():
     oParser.add_argument("--build", action="store_true",
                          help="build the app first, and count the build as evidence")
     oParser.add_argument("--path", default="", help="the app folder; this one by default")
+    oParser.add_argument("--scan", action="store_true", help=argparse.SUPPRESS)   # kept for old command lines; scans are on
+    oParser.add_argument("--noscan", action="store_true", help="leave out the accessibility scan of the program's window")
     oParser.add_argument("--quiet", action="store_true", help="write the report, say little")
     oParser.add_argument("--fresh", action="store_true",
                          help="run every check even when a pass with exactly these files is on record")
+    oParser.add_argument("--record-build", action="store_true",
+                         help="record that the build just passed, for this cycle's push check; build_release runs it")
     dArguments = oParser.parse_args()
     if dArguments.path: sRoot = os.path.abspath(dArguments.path)
+    global bAcceptFresh
+    bAcceptFresh = bool(dArguments.fresh or dArguments.build)
 
     oLog = open(sLogPath, "w", encoding="utf-8")
     logLine("check start pid=%d" % os.getpid())
@@ -1804,6 +2686,10 @@ def main():
     logFact("project", sRoot)
     logFact("arguments", " ".join(sys.argv[1:]))
     logLine("settings build=%s quiet=%s" % (dArguments.build, dArguments.quiet))
+    if dArguments.record_build:
+        iRecorded = recordCycleBuild()
+        logLine("check end, build recorded" if iRecorded == 0 else "check end, build not recorded")
+        return iRecorded
 
     # FOUR KINDS OF HOMER RESOURCE (1.45.0). check gathers evidence about an
     # app. The kit has its own checker; a page or a collection has no program,
@@ -1823,6 +2709,17 @@ def main():
         sayLine("This is the kit; running checkHomerDev, which builds the samples ...")
         iCode = subprocess.call([sys.executable, sChecker], cwd=sRoot)
         logLine("checkHomerDev exit code %d" % iCode)
+        # THE KIT'S OWN WINDOW IS SCANNED TOO (6 November 2026). The kit's gate stopped after checkHomerDev, so
+        # HomerDev.exe -- the program that opens after installing the kit -- was never scanned, though every app's is.
+        # It gets the same scan, with the same five-minute limit, spoken progress and fingerprint; a warning never
+        # fails the kit's push, which checkHomerDev's result decides.
+        try:
+            checkAccessibility("--noscan" not in [sArg.lower() for sArg in sys.argv[1:]])
+            sName, sVerdict, sEvidence = lsFindings[-1]
+            if sVerdict in ("warn", "fail"): sayLine("  warning: %s -- %s" % (sName, sEvidence))
+            else: logLine("the kit's own program: %s %s" % (sVerdict, sEvidence))
+        except Exception:
+            logLine("the kit's own program could not be scanned: " + traceback.format_exc())
         logLine("check end")
         return iCode
 
@@ -1841,7 +2738,14 @@ def main():
             # --FRESH MEANS EVERY FILE IS READ (14 October 2026, from an audit by another AI): a fresh check also verifies
             # the fingerprint, so a file changed without changing its size or time is not trusted by them.
             oCache = fingerprint.Cache(sRoot, logLine, True if dArguments.fresh else None)
-            sPrint = oCache.fingerprint([sRoot], [sKind, platform.python_version()])
+            # ONLY WHAT GIT WOULD CARRY IS FINGERPRINTED (1.265.1, 20 November 2026). Every file in the project was read,
+            # and with HomerVerify=1 read in full: AppHelpGuides holds gigabytes of harvested pages in data\harvests and
+            # results, none of them pushed, and push's check sat 25 minutes on them, saying nothing, until it was stopped.
+            # The pass now covers the files git tracks or would add, from git's own list; with no repository or no git,
+            # the whole tree as before. The count is logged and said, so a long read is never silent.
+            lsCheckInputs = gitCarriedFiles(sRoot) or [sRoot]
+            logLine("fingerprint inputs: %s" % ("%d files git carries" % len(lsCheckInputs) if lsCheckInputs != [sRoot] else "the whole project, as git gave no list"))
+            sPrint = oCache.fingerprint(lsCheckInputs, [sKind, platform.python_version()])
     except Exception as oError:
         logLine("fingerprint unavailable, so every check runs: %s" % oError)
         oCache = None
@@ -1896,16 +2800,32 @@ def main():
         checkSharedCode()
         checkIssComments()
         checkInstaller()
+        checkVersionInTitle()
         checkInstallerNames()
         checkShipped()
         checkMainThread()
+        checkOldPython()
+        checkPageScripts()
         checkSkillChecks("app")
         checkBuildName()
         checkKeys()
         checkSuite()
         checkConversions()
+        checkLaunchWords()
+        checkLbcMessages()
+        checkReaderKeys()
+        checkHelpKeysDocumented()
         checkBuild(dArguments.build)
         checkSmoke(dArguments.build)
+        checkAccessibility(not dArguments.noscan)
+        checkWalk()
+        checkKitClasses()
+        checkMenuLetters()
+        checkMenuNames()
+        checkDescriptions()
+        checkMarkedWord()
+        checkSuiteCommands()
+        checkExportedKeys()
         checkAccept()
 
     sReport = writeReport()
@@ -1931,7 +2851,7 @@ def main():
             # checks was recorded, but a passing check runs the app's acceptance build, which rewrites the program, the
             # installer and generated pages; so release's check, a minute after push's, found "its inputs changed" and
             # built DbDo a third time. The files as they stand after a pass are the ones that passed.
-            oCache.record("check pass", oCache.fingerprint([sRoot], [sKind, platform.python_version()]), [], lsFindings)
+            oCache.record("check pass", oCache.fingerprint(gitCarriedFiles(sRoot) or [sRoot], [sKind, platform.python_version()]), [], lsFindings)
     logLine("check end")
     return 1 if iFailed else 0
 

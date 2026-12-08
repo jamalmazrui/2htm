@@ -49,6 +49,8 @@ The program itself is in the `exec` folder of the installation, and this guide a
 
 In the dialog, press **F11**. 2htm asks GitHub whether a newer version exists. If one does, Yes is the default: press Enter and the new setup program is downloaded and started. If you already have the newest version, No is the default. If the check fails, for example with no internet connection, a message says so.
 
+To take every default without answering any questions, run setup from a command prompt with `/default`: 2htm_setup.exe /default. Setup starts itself again with no questions, shows only its progress and a Results box, then starts 2htm. The switch may be spelled default, defaults or d, with a slash, a hyphen or nothing before it, in any case. Add `/verysilent` to see no screens at all, or `/nolaunch` to install without starting 2htm.
+
 ---
 
 ## Running 2htm
@@ -63,7 +65,7 @@ Launch `2htm` from any of these:
 
 The dialog is the one every Homer launch app shows, in rows called bands that read left to right. Tab moves through its controls in this order. Each label has an underlined letter that you can press with **Alt** to jump straight to that control:
 
-- **Source paths** [S] — a single file path, a wildcard pattern (e.g., `*.docx`), or several of either separated by spaces. A single path containing spaces does not need quotes — 2htm recognizes the entire trimmed field as one path when it points to an existing file or directory. Quotes are only needed when supplying multiple specs and at least one contains a space.
+- **Source paths** [S] — a file, a folder, a wildcard pattern such as `*.docx`, or several of these. A folder means every supported file in it. Separate several with semicolons, or put one to a line. Type each as it is: a path with spaces needs no quotes, though quotes still work. An older list separated by spaces still works when every word is a source on its own. Start a line with @ to name a text file that lists sources, one to a line.
 - **Browse local source** [B] — pick a single source from a file picker
 - **Plain text** [P] — produce plain-text `.txt` output instead of HTML
 - **Strip images** [I] — drop image references from the output
